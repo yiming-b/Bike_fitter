@@ -50,7 +50,8 @@ check cannot see turns under about 10°, so use a tape measure.
 
 - Both devices must be on the same network. **Guest and university Wi-Fi usually block this**: use the phone's hotspot, a home router or USB.
 - The certificate warning is expected. This computer made the certificate for itself.
-- Windows may ask whether Python may accept connections: allow it on private networks.
+- Windows Firewall may block the phone, often without asking. The app shows a one-time command that allows it, for devices on your own network only. It needs administrator rights.
+- Turn off any VPN if the page still does not load.
 - If the page does not load, pick another address under the code, or start with `--lan-ip`.
 
 ## On rollers

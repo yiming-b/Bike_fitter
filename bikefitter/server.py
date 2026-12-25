@@ -127,6 +127,7 @@ def make_apps(assets: Path, phone_bases: list[str], hosts: set[str] | None = Non
     _signalling(desk, rooms)
     desk[PHONE_BASES] = phone_bases
     desk.router.add_get("/", _page("index.html"))
+    desk.router.add_get("/icon.svg", _page("icon.svg"))
     desk.router.add_get("/style.css", _page("style.css"))
     desk.router.add_post("/api/phone-session", new_session)
     desk.router.add_static("/js", WEB / "js")
@@ -136,6 +137,7 @@ def make_apps(assets: Path, phone_bases: list[str], hosts: set[str] | None = Non
     phone = web.Application(middlewares=[headers], client_max_size=256 * 1024)
     _signalling(phone, rooms)
     phone.router.add_get("/phone", _page("phone.html"))
+    phone.router.add_get("/icon.svg", _page("icon.svg"))
     phone.router.add_get("/phone.js", _page("phone.js"))
     phone.router.add_get("/level.js", _page("js/level.js"))
     return desk, phone

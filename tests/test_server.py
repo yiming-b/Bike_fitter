@@ -78,3 +78,19 @@ def test_downloads_are_checked(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="Checksum"):
         assets.ensure(tmp_path, log=lambda *_: None)
     assert "library" in assets.missing(tmp_path)
+
+
+def test_both_sites_serve_the_logo(tmp_path):
+    async def go():
+        for c in await clients(tmp_path):
+            r = await c.get("/icon.svg")
+            assert r.status == 200 and r.content_type == "image/svg+xml"
+            await c.close()
+    run(go())
+
+
+def test_only_addresses_a_phone_can_reach_are_offered():
+    adapters = [("PANGP Virtual Ethernet Adapter Secure Ethernet 2", 6, True, ["172.20.1.2"]), ("Hyper-V Virtual Ethernet Adapter vEthernet (WSL)", 6, False, ["172.23.128.1"]),
+                ("VirtualBox Host-Only Ethernet Adapter", 6, False, ["192.168.56.1"]), ("Realtek PCIe GbE Ethernet", 6, True, ["10.0.0.4"]), ("Intel(R) Wi-Fi 7 BE200 Wi-Fi", 71, True, ["192.168.1.9"]),
+                ("Microsoft Wi-Fi Direct Virtual Adapter #2", 71, False, ["192.168.137.1"])]
+    assert certs.reachable(adapters) == ["192.168.1.9", "192.168.137.1", "10.0.0.4"]

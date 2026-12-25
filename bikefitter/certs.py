@@ -1,10 +1,13 @@
 """Self-signed certificate so a phone browser will allow camera access over Wi-Fi."""
 from __future__ import annotations
 
+import ctypes
 import datetime as dt
 import ipaddress
 import os
+import re
 import socket
+import sys
 from pathlib import Path
 
 from cryptography import x509
@@ -13,8 +16,63 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 
+# Adapters no phone can reach: VPNs, virtual machines and the like.
+VIRTUAL = re.compile(r"virtual|vpn|pangp|globalprotect|anyconnect|hyper-v|vmware|wsl|\btap\b|tunnel|wintun|wireguard|tailscale|zerotier|bluetooth", re.I)
+WIFI, ETHERNET = 71, 6
+
+
+def windows_adapters() -> list[tuple[str, int, bool, list[str]]]:
+    """(name, type, has a gateway, IPv4 addresses) for each adapter that is up."""
+    P, U32, U64 = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint64
+
+    class Unicast(ctypes.Structure):
+        _fields_ = [("length", U32), ("flags", U32), ("next", P), ("addr", P), ("addr_len", ctypes.c_int)]
+
+    class Adapter(ctypes.Structure):
+        _fields_ = [("length", U32), ("index", U32), ("next", P), ("name", P), ("unicast", P), ("anycast", P), ("multicast", P),
+                    ("dns", P), ("suffix", P), ("description", ctypes.c_wchar_p), ("friendly", ctypes.c_wchar_p),
+                    ("mac", ctypes.c_ubyte * 8), ("mac_len", U32), ("flags", U32), ("mtu", U32), ("type", U32), ("status", U32),
+                    ("index6", U32), ("zones", U32 * 16), ("prefix", P), ("tx", U64), ("rx", U64), ("wins", P), ("gateway", P)]
+
+    size, buf = ctypes.c_ulong(32768), None
+    for _ in range(4):
+        buf = ctypes.create_string_buffer(size.value)
+        code = ctypes.windll.iphlpapi.GetAdaptersAddresses(2, 0x80, None, buf, ctypes.byref(size))  # IPv4, with gateways
+        if code != 111:  # buffer too small
+            break
+    if code:
+        return []
+    out, at = [], ctypes.addressof(buf)
+    while at:
+        a = Adapter.from_address(at)
+        ips, u = [], a.unicast
+        while u:
+            x = Unicast.from_address(u)
+            ips.append(socket.inet_ntoa(ctypes.string_at(x.addr + 4, 4)))
+            u = x.next
+        if a.status == 1:
+            out.append((f"{a.description} {a.friendly}", a.type, bool(a.gateway), ips))
+        at = a.next
+    return out
+
+
+def reachable(adapters: list[tuple[str, int, bool, list[str]]]) -> list[str]:
+    """Addresses a phone could use: real Wi-Fi first, then real Ethernet."""
+    real = [a for a in adapters if a[1] in (WIFI, ETHERNET) and a[2] and not VIRTUAL.search(a[0])]
+    # Windows' own mobile hotspot is a virtual Wi-Fi adapter that phones do use.
+    real += [a for a in adapters if "Wi-Fi Direct" in a[0]]
+    return [ip for a in sorted(real, key=lambda a: a[1] != WIFI) for ip in a[3]]
+
+
 def lan_addresses() -> list[str]:
-    """This computer's private IPv4 addresses, the default route first."""
+    """This computer's addresses that a phone could reach, the best first."""
+    if sys.platform == "win32":
+        try:
+            good = [ip for ip in reachable(windows_adapters()) if not ipaddress.ip_address(ip).is_link_local]
+        except (OSError, ValueError):
+            good = []
+        if good:
+            return list(dict.fromkeys(good))
     found: list[str] = []
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:

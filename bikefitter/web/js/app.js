@@ -210,6 +210,11 @@ function cameraStep() {
     const holder = h('div', {}, pick(links[0]));
     phoneBox.replaceChildren(h('p', {}, 'Join the same Wi-Fi, then scan this with the phone camera.'), holder,
       links.length > 1 ? field('Not loading? Try another address', h('select', { onchange: (e) => holder.replaceChildren(...pick(links[e.target.value])) }, links.map((l, i) => h('option', { value: i }, new URL(l.url).hostname)))) : '',
+      h('details', {}, h('summary', {}, 'Page not loading on the phone?'),
+        h('ol', {}, h('li', {}, 'Put the phone on the same Wi-Fi as this computer, not mobile data.'), h('li', {}, 'Turn off any VPN on both.'),
+          h('li', {}, 'Windows Firewall may be blocking it, often without asking. Open PowerShell as administrator and run this once:',
+            h('code', { className: 'cmd' }, `New-NetFirewallRule -DisplayName 'Bike Fitter phone camera' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${new URL(links[0].url).port || 443} -RemoteAddress LocalSubnet`))),
+        h('p', { className: 'soft' }, 'No administrator rights? Use a webcam, or film with the phone, copy the video here and choose “Open a video”.')),
       h('p', { className: 'soft' }, 'The phone will warn that the certificate is not trusted. That is expected: this computer made it. Choose “Advanced” or “Show details”, then continue.'));
   };
   const file = h('input', { type: 'file', accept: 'video/*', hidden: true, onchange: (e) => e.target.files[0] && use(() => openFile(e.target.files[0])) });

@@ -1,3 +1,5 @@
+<img src="docs/logo/logo.svg" alt="Bike Fitter logo" width="96">
+
 # Bike Fitter
 
 Fit your bike at home with a phone or webcam. Bike Fitter watches you pedal from
