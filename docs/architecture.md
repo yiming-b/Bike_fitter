@@ -14,6 +14,10 @@ short messages that let phone and browser find each other.
 **A web app with a small Python server.** Browsers already provide the camera,
 GPU inference and phone video, so there is nothing to install on the phone.
 
+**The Windows app is the same program in its own window.** `desktop.py` starts the
+server and opens Microsoft Edge in app mode with a separate profile; closing the
+window stops the server. The installer adds Python and the pose model.
+
 **HTTPS for the phone.** Phone browsers allow the camera only on secure pages, so
 the server makes its own certificate. Set-up messages use plain polling because
 some phone browsers refuse WebSockets on such certificates.
@@ -29,10 +33,11 @@ it cannot be reached. The only download is the model, once, checked by SHA-256.
 found a 15.5° RMSE for static knee angles, with an error that changes with the angle
 ([10.2196/102399](https://doi.org/10.2196/102399)). The knee target is only 10° wide. So:
 
-1. After a ride, the app shows four pictures (pedal at the top, front, bottom, back). The rider drags each joint into place.
+1. After a ride, the app shows five pictures (pedal at the bottom, just before the top, top, front, back). The rider drags each joint into place.
 2. Each correction is stored against the crank angle and blended around the whole stroke. A single fixed offset would not work.
-3. Optional coloured stickers replace the model's guess near each joint.
-4. Without this check, the assumed error is ±12° and the app gives almost no advice.
+3. Limbs cannot change length and some joints hardly move, so small slips of the hand are averaged out across the pictures.
+4. Optional coloured stickers replace the model's guess near each joint.
+5. Without this check, the assumed error is ±12° and the app gives almost no advice.
 
 This is also the rider's body model: segment lengths come from the corrected
 joints, and are checked against height.
@@ -65,12 +70,40 @@ Because the model is approximate, saddle height goes in 10 mm stages with a new 
 | `sources.js`, `rtc.js`, `pose.js` | Cameras, phone link, pose model |
 | `simrider.js` | Simulated rider for the demo and tests |
 | `app.js` | The screens |
+| `desktop.py`, `packaging/` | Windows app and installer |
 | `server.py`, `certs.py`, `assets.py` | Server, certificate, model download |
 
 ## Not yet validated
 
 - **No comparison with a motion-capture system or a professional fitter.** The assumed errors (±3° stickers, ±4° checked by hand, ±12° unchecked) are estimates.
-- Tests use a simulated rider, which shares some of the advice engine's assumptions.
+- Unit tests use a simulated rider, which shares some of the advice engine's assumptions.
+
+## Test with a synthetic cyclist
+
+`tests/synthetic` draws a solid 3-D cyclist whose true joints are known, films it,
+and runs the video through the app with the real pose model.
+
+```
+python tests/synthetic/render.py rides
+python tests/synthetic/evaluate.py http://localhost:8000 rides 0
+```
+
+Results for three figures (different skin, clothes and background; the simulated
+user places each joint with about 4 px of error):
+
+| | Pose model alone | After the joint check |
+|---|---|---|
+| Knee bend at the bottom | 0 to 2° out | up to 3° out |
+| Greatest knee bend | 4 to 6° out | under 1° out |
+| Hip, back, shoulder, elbow | up to 5° out | up to 2.4° out |
+| Knee ahead of pedal | 55 to 62 mm out | up to 15 mm out |
+
+The joint check is as good as the hand doing it. Over many simulated users, 4 px of
+hand error left the bottom knee angle about 3° out (RMS), so use the magnifier.
+In one of the three runs that was enough to hide a saddle about 15 mm too low.
+
+This is a drawn figure with clean light, no motion blur and no loose clothes.
+Real riders will be harder, so the app keeps its more cautious error estimates.
 
 ## Ideas for later
 

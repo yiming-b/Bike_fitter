@@ -55,9 +55,9 @@ def test_demo_from_bad_fit_to_good(url, rollers):
             page.click("text=Next: ride")
             page.evaluate("window.__app.S.seconds = 10")
             page.click("button:text-is('Start')")
-            page.wait_for_selector("text=Picture 1 of 4", timeout=40000)
+            page.wait_for_selector("text=Picture 1 of 5", timeout=40000)
             assert page.evaluate("window.__app.S.ride.lost / window.__app.S.ride.frames.length") < 0.05
-            for _ in range(4):
+            for _ in range(5):
                 page.click("text=Snap to the demo")
                 page.click("button:text-is('These are right')")
             page.wait_for_selector("#angles")

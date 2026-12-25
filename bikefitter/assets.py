@@ -17,6 +17,7 @@ LIB_SHA = "a7c5ae711487d0d68b30d8d725d8fd468f89b3573a80d37d22879cab57db1350"
 LIB_FILES = {
     "package/vision_bundle.mjs": "vision_bundle.mjs",
     "package/LICENSE": "LICENSE-mediapipe.txt",
+    "package/NOTICE": "NOTICE-mediapipe.txt",
     "package/wasm/vision_wasm_internal.js": "wasm/vision_wasm_internal.js",
     "package/wasm/vision_wasm_internal.wasm": "wasm/vision_wasm_internal.wasm",
     "package/wasm/vision_wasm_module_internal.js": "wasm/vision_wasm_module_internal.js",

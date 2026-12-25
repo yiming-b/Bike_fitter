@@ -12,7 +12,11 @@ It is free, open source, and private: video never leaves your computer.
 
 ## Start
 
-You need Python 3.10 or newer and Chrome or Edge.
+**Windows:** run `BikeFitter-<version>.msi`, then open Bike Fitter from the Start menu.
+Nothing else is needed, and it works offline. The installer is not signed, so
+Windows may warn about an unknown publisher.
+
+**Any system, from source:** you need Python 3.10 or newer and Chrome or Edge.
 
 ```
 pip install .
@@ -36,7 +40,7 @@ Press **Try the demo** to see the whole process without a bike.
 3. **Camera** – live checks help you place it
 4. **Mark the bike** – click the axles, tyre, saddle and bars
 5. **Ride** – 40 seconds at a steady effort
-6. **Check joints** – drag the dots onto your real joints in four pictures. Do not skip this: the pose model alone can be more than 10° out.
+6. **Check joints** – drag the dots onto your real joints in five pictures. Do not skip this: the pose model alone can be more than 10° out.
 7. **Results** – what to change, then measure again
 
 ## Learn more
@@ -52,6 +56,8 @@ pip install -e ".[dev]"
 python -m pytest
 npm test
 ```
+
+To build the Windows installer: `pip install ".[msi]"`, then `python packaging/build_msi.py`.
 
 `npm test` needs Node 22 or newer. The browser test uses installed Chrome.
 

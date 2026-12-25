@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { v, dist, flexionAt, angleAt, fitCircle, fitSim, applySim, invertSim, circleJoin } from '../../bikefitter/web/js/geometry.js';
-import { analyseRide, strokeMetrics, correctionAt, BINS, bodyModel, checkBody } from '../../bikefitter/web/js/cycle.js';
+import { analyseRide, strokeMetrics, correctionAt, correctionsFrom, strokeAt, JOINTS, BINS, bodyModel, checkBody } from '../../bikefitter/web/js/cycle.js';
 import { buildPlan, predictStroke, outside, chooseStem, stemPosition, assess } from '../../bikefitter/web/js/advisor.js';
 import { buildBikeFrame, bikeSetup, wheelYaw, movedFrame } from '../../bikefitter/web/js/bikeframe.js';
 import { targetsFor, STYLES, METRICS } from '../../bikefitter/web/js/targets.js';
@@ -152,4 +152,20 @@ test('camera placement within the guide keeps angles usable', () => {
   for (const c of [{}, { yaw: 5 }, { yaw: -5 }, { distance: 3000, along: 200 }, { tilt: 4 }]) {
     const m = measure(c); for (const k of ['kneeBdc', 'trunk', 'kneeMax']) near(m[k], TRUE[k], 3, `${k} ${JSON.stringify(c)}`);
   }
+});
+test('small slips of the hand are averaged out across the pictures', () => {
+  const T = truth(DEMO_BIKE), a = ride(DEMO_BIKE, { bias: { hip: v(-10, -30), knee: v(8, 8) } }), g = rng(9), was = [], now = [];
+  for (let n = 0; n < 40; n++) {
+    const pics = [180, 315, 0, 90, 270].map((phase) => ({ phase, pts: Object.fromEntries(Object.entries(pose(DEMO_BIKE, DEMO_BODY, phase)).map(([k, p]) => [k, v(p.x + g() * 11, p.y + g() * 11)])) }));
+    const plain = pics.map((c) => ({ phase: c.phase, offsets: Object.fromEntries(JOINTS.map((k) => { const m = strokeAt(a.stroke, c.phase, k); return [k, v(c.pts[k].x - m.x, c.pts[k].y - m.y)]; })) }));
+    const err = (corrections) => ride(DEMO_BIKE, { bias: { hip: v(-10, -30), knee: v(8, 8) }, corrections }).metrics.kneeBdc - T.kneeBdc;
+    was.push(err(plain) ** 2); now.push(err(correctionsFrom(a.stroke, pics)) ** 2);
+  }
+  const rms = (x) => Math.sqrt(x.reduce((p, q) => p + q) / x.length);
+  assert.ok(rms(now) < 0.92 * rms(was), `${rms(now)} vs ${rms(was)}`); assert.ok(rms(now) < 3.5);
+});
+test('misplaced feet cannot trigger saddle advice when joints are unchecked', () => {
+  const analysis = ride(DEMO_BIKE, { bias: { heel: v(-60, 0), toe: v(-60, 0) } }), targets = targetsFor({ style: 'endurance' });
+  assert.ok(analysis.metrics.kneeForward > targets.kneeForward[1] + 20);
+  assert.deepEqual(buildPlan({ analysis, targets, setup: {}, hw: HW, method: 'raw' }).steps, []);
 });

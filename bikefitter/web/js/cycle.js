@@ -2,7 +2,7 @@
 // Every frame is placed by crank angle, so a low camera frame rate is fine:
 // many strokes together fill the whole circle.
 import {
-  v, add, lerp, dist, angleAt, flexionAt, elevation, fitCircle, median, percentile, mean, DEG,
+  v, add, sub, lerp, dist, angleAt, flexionAt, elevation, fitCircle, median, percentile, mean, DEG,
 } from './geometry.js';
 
 export const JOINTS = ['shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle', 'heel', 'toe'];
@@ -27,6 +27,34 @@ export function correctionAt(corrections, phase, joint) {
   const hi = list[i], lo = list[(i - 1 + list.length) % list.length];
   const span = wrap(hi.p - lo.p) || 360;
   return lerp(lo.o, hi.o, wrap(phase - lo.p) / span);
+}
+
+/**
+ * Turns joints placed by hand in a few pictures into corrections, averaging
+ * out small slips of the hand. pics: [{phase, pts:{joint:{x,y}}}] in bike mm.
+ * Two facts help: the model's error changes little for joints that hardly
+ * move, and a limb keeps the same length in every picture.
+ */
+export const STILL_SHARE = { shoulder: 0.8, elbow: 0.8, wrist: 0.8, hip: 0.8 };
+export function correctionsFrom(stroke, pics) {
+  if (!pics.length) return [];
+  const out = pics.map(({ phase, pts }) => ({ phase, offsets: Object.fromEntries(JOINTS.map((k) => [k, sub(pts[k], strokeAt(stroke, phase, k))])) }));
+  for (const [k, s] of Object.entries(STILL_SHARE)) {
+    const m = v(mean(out.map((c) => c.offsets[k].x)), mean(out.map((c) => c.offsets[k].y)));
+    for (const c of out) c.offsets[k] = lerp(c.offsets[k], m, s);
+  }
+  if (pics.length < 3) return out;
+  const at = out.map((c) => Object.fromEntries(['hip', 'knee', 'ankle'].map((k) => [k, add(strokeAt(stroke, c.phase, k), c.offsets[k])])));
+  const thigh = mean(at.map((p) => dist(p.hip, p.knee))), shank = mean(at.map((p) => dist(p.knee, p.ankle)));
+  const pull = (p, a, b, len, wa) => { // move a and b along their line until `len` apart
+    const d = sub(p[b], p[a]), n = Math.hypot(d.x, d.y), e = (n - len) / n;
+    p[a] = add(p[a], v(d.x * e * wa, d.y * e * wa)); p[b] = sub(p[b], v(d.x * e * (1 - wa), d.y * e * (1 - wa)));
+  };
+  at.forEach((p, i) => {
+    for (let r = 0; r < 25; r++) { pull(p, 'hip', 'knee', thigh, 0.2); pull(p, 'knee', 'ankle', shank, 0.5); }
+    for (const k of ['hip', 'knee', 'ankle']) out[i].offsets[k] = sub(p[k], strokeAt(stroke, out[i].phase, k));
+  });
+  return out;
 }
 
 /** frames: [{t (s), j:{joint:{x,y}}, vis}] */

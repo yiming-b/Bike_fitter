@@ -9,11 +9,16 @@ Video goes straight from phone to browser (WebRTC). It never passes through here
 from __future__ import annotations
 
 import asyncio
+import mimetypes
 import secrets
+import ssl
 from pathlib import Path
 
 import segno
 from aiohttp import web
+
+from . import assets as store
+from . import certs
 
 WEB = Path(__file__).parent / "web"
 CSP = (
@@ -134,3 +139,22 @@ def make_apps(assets: Path, phone_bases: list[str], hosts: set[str] | None = Non
     phone.router.add_get("/phone.js", _page("phone.js"))
     phone.router.add_get("/level.js", _page("js/level.js"))
     return desk, phone
+
+
+async def start(assets: Path, port: int, phone_port: int | None, lan_ip: str | None = None) -> list[web.AppRunner]:
+    """Starts both listeners. phone_port=None keeps the app off the network."""
+    for ext, kind in {".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm"}.items():
+        mimetypes.add_type(kind, ext)  # Windows sometimes maps these wrongly
+    ips = [] if phone_port is None else [lan_ip] if lan_ip else certs.lan_addresses()
+    desk, phone = make_apps(assets, [f"https://{ip}:{phone_port}" for ip in ips])
+    runners = [web.AppRunner(desk, access_log=None)]
+    await runners[0].setup()
+    await web.TCPSite(runners[0], "127.0.0.1", port).start()
+    if ips:
+        cert, key = certs.ensure_cert(store.HOME, ips)
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        ctx.load_cert_chain(cert, key)
+        runners.append(web.AppRunner(phone, access_log=None))
+        await runners[1].setup()
+        await web.TCPSite(runners[1], "0.0.0.0", phone_port, ssl_context=ctx).start()
+    return runners

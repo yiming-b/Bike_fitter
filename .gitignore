@@ -7,3 +7,7 @@ dist/
 .pytest_cache/
 node_modules/
 .claude/
+rides/
+*.webm
+*.mp4
+*.mov

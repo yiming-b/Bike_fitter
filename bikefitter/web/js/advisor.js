@@ -66,7 +66,9 @@ export function predictStroke(stroke, change, { seatAngle = 73.5 } = {}) {
 export const outside = (x, [lo, hi]) => (x > hi ? x - hi : x < lo ? x - lo : 0);
 
 /** Misses up to half the measurement error count as borderline. */
-const tolerance = (key, err) => (METRICS[key].unit === '°' ? err : err * 4);
+// Unchecked, the pose model misplaces the feet: knee-over-pedal was 55-62 mm out
+// on the synthetic cyclist (tests/synthetic), so it must not drive any advice.
+const tolerance = (key, err) => (METRICS[key].unit === '°' ? err : err >= ANGLE_ERROR.raw ? 200 : err * 4);
 const borderline = (key, err) => tolerance(key, err) / 2;
 
 export function assess(metrics, targets, method = 'corrected') {
@@ -91,7 +93,7 @@ export function optimise(stroke, targets, opts = {}) {
   const aim = Object.fromEntries(Object.entries(targets).map(([k, [lo, hi]]) => {
     const off = outside(now[k], [lo, hi]);
     if (Math.abs(off) <= borderline(k, err)) return [k, [Math.min(lo, now[k]), Math.max(hi, now[k])]];
-    const m = 0.2 * (hi - lo);
+    const m = 0.1 * (hi - lo);
     return [k, [lo + m, hi - m]];
   }));
   // The saddle is set for the legs and the bar for the upper body, so do not
@@ -240,6 +242,7 @@ export function buildPlan({ analysis, targets, setup, hw, method = 'corrected', 
         s.detail += ` Stem and spacers alone still miss by ${mm(st.miss)}. ${Math.abs(ry) >= Math.abs(rx) ? (ry > 0 ? 'Consider a riser bar.' : 'Consider a lower headset cover.') : (rx < 0 ? 'Consider a shorter-reach bar.' : 'Consider a longer-reach bar.')} For a future frame, look for about ${mm(ry)} ${ry > 0 ? 'more' : 'less'} stack and ${mm(rx)} ${rx > 0 ? 'more' : 'less'} reach.`;
       }
     }
+    if (Math.hypot(c.barUp, c.barForward) > 25) s.first = 'Try about 20 mm of this first, using spacers or by flipping the stem, then measure again before you buy parts.';
     steps.push(s);
   }
   if (opt.withCrank) {

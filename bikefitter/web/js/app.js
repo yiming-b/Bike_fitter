@@ -1,6 +1,6 @@
 import { v, dist, applySim, flexionAt, elevation } from './geometry.js';
 import { buildBikeFrame, movedFrame, bikeSetup } from './bikeframe.js';
-import { analyseRide, JOINTS, strokeAt, angDiff, bodyModel, checkBody } from './cycle.js';
+import { analyseRide, JOINTS, strokeAt, angDiff, correctionsFrom, correctionAt, bodyModel, checkBody } from './cycle.js';
 import { STYLES, SYMPTOMS, targetsFor, ANGLE_ERROR } from './targets.js';
 import { buildPlan } from './advisor.js';
 import { PatchTracker, toGray } from './tracker.js';
@@ -411,11 +411,12 @@ function analyse(msg, startB, idle) {
   S.raw = r; S.plan = null;
   const phase = new Map(r.usableFrames.map((f, i) => [f, r.phases[i]]));
   const pool = S.ride.snaps.filter((s) => phase.has(s.rec));
-  S.keys = [180, 0, 90, 270].flatMap((want) => {
+  // The extra one before the top matters: the model's knee error changes fast there.
+  S.keys = [180, 315, 0, 90, 270].flatMap((want) => {
     const best = pool.map((s) => ({ s, d: Math.abs(angDiff(phase.get(s.rec), want)) })).sort((a, b) => a.d - b.d)[0];
     if (!best || best.d > 30) return [];
     const p = phase.get(best.s.rec), pts = Object.fromEntries(JOINTS.map((k) => [k, best.s.f.toImage(strokeAt(r.stroke, p, k))]));
-    return [{ want, phase: p, img: best.s.img, f: best.s.f, pts, done: false }];
+    return [{ want, phase: p, t: best.s.rec.t, img: best.s.img, f: best.s.f, pts, done: false }];
   });
   S.ride.snaps = [];
   go(5);
@@ -426,7 +427,7 @@ const JOINT_HELP = {
   hip: ['Hip', 'The bony bump at the side of the hip, where the leg turns. Not the waistband.'], knee: ['Knee', 'Centre of the outer knee, at the joint line.'], ankle: ['Ankle', 'The outer ankle bone.'],
   heel: ['Heel', 'Back of the shoe, just above the sole.'], toe: ['Toe', 'Front tip of the shoe.'], shoulder: ['Shoulder', 'The bony tip on top of the outer shoulder.'], elbow: ['Elbow', 'The outer elbow bone.'], wrist: ['Wrist', 'Middle of the wrist.'],
 };
-const POS = { 180: 'Pedal at the bottom', 0: 'Pedal at the top', 90: 'Pedal forward', 270: 'Pedal back' };
+const POS = { 180: 'Pedal at the bottom', 0: 'Pedal at the top', 90: 'Pedal forward', 270: 'Pedal back', 315: 'Pedal nearly at the top' };
 let keyIndex = 0;
 function jointStep() {
   if (!S.keys.length) return [h('h1', {}, 'Check joints'), h('p', {}, 'No clear pictures were kept.'), btn('See results', () => { compute(); go(6); }, 'main')];
@@ -434,11 +435,11 @@ function jointStep() {
   const K = S.keys[keyIndex], loupe = h('canvas', { className: 'loupe', width: 180, height: 180 }), list = h('div'); let cur = 'hip', redraw;
   const update = () => list.replaceChildren(h('ul', { className: 'status' }, Object.entries(JOINT_HELP).map(([k, [n, t]]) => h('li', { className: k === cur ? 'on' : '' }, h('button', { type: 'button', onclick: () => { cur = k; update(); redraw(K.pts[k]); } }, h('b', {}, n), k === cur ? t : '')))));
   queueMicrotask(() => {
-    redraw = pointEditor({ img: K.img, loupe, names: () => JOINTS, current: () => cur, get: (k) => K.pts[k], set: (k, p) => { K.pts[k] = p; }, select: (k) => { cur = k; update(); }, draw: () => { skeleton(K.pts); dot(K.pts[cur], '#fff', 7); } });
+    redraw = pointEditor({ img: K.img, loupe, names: () => JOINTS, current: () => cur, get: (k) => K.pts[k], set: (k, p) => { K.pts[k] = p; K.touched = true; }, select: (k) => { cur = k; update(); }, draw: () => { skeleton(K.pts); dot(K.pts[cur], '#fff', 7); } });
     update();
   });
   const left = S.keys.filter((k) => !k.done).length;
-  const confirm = () => { K.done = true; const n = S.keys.findIndex((k) => !k.done); if (n < 0) { compute(); go(6); } else { keyIndex = n; go(5); } };
+  const confirm = () => { K.done = true; seedRest(); const n = S.keys.findIndex((k) => !k.done); if (n < 0) { compute(); go(6); } else { keyIndex = n; go(5); } };
   return [
     h('h1', {}, POS[K.want]),
     h('p', {}, 'The pose model is often 10° out. Drag each dot onto the real joint. These corrections apply to your whole ride, so they matter more than anything else here.'),
@@ -448,15 +449,23 @@ function jointStep() {
     S.source?.demo ? h('div', { className: 'row' }, btn('Snap to the demo rider’s joints', () => {
       let best = null; // the demo knows the truth: match it to this crank angle
       for (let t = 0; t < 60 / 82; t += 0.002) { const j = S.source.truth(t), b = v(j.heel.x + 0.72 * (j.toe.x - j.heel.x), j.heel.y + 0.72 * (j.toe.y - j.heel.y)); const a = Math.atan2(b.x - S.raw.circle.c.x, b.y - S.raw.circle.c.y) * 180 / Math.PI, d = Math.abs(angDiff(a, K.phase)); if (!best || d < best.d) best = { d, j }; }
-      for (const k of JOINTS) K.pts[k] = K.f.toImage(best.j[k]); redraw(K.pts[cur]);
+      for (const k of JOINTS) K.pts[k] = K.f.toImage(best.j[k]); K.touched = true; redraw(K.pts[cur]);
     })) : '',
     h('div', { className: 'row' }, btn(left > 1 || !K.done ? 'These are right' : 'See results', confirm, 'main'), btn('Skip checking', () => { compute(); go(6); }), btn('Ride again', () => go(4))),
     list,
   ];
 }
+const fixes = (keys) => correctionsFrom(S.raw.stroke, keys.map((k) => ({ phase: k.phase, pts: Object.fromEntries(JOINTS.map((n) => [n, k.f.toBike(k.pts[n])])) })));
+/** Start the unchecked pictures from what the checked ones taught us. */
+function seedRest() {
+  const c = fixes(S.keys.filter((k) => k.done));
+  for (const k of S.keys) if (!k.done && !k.touched) for (const n of JOINTS) {
+    const p = strokeAt(S.raw.stroke, k.phase, n), o = correctionAt(c, k.phase, n); k.pts[n] = k.f.toImage(v(p.x + o.x, p.y + o.y));
+  }
+}
 function compute() {
   const done = S.keys.filter((k) => k.done);
-  const corrections = done.map((k) => ({ phase: k.phase, offsets: Object.fromEntries(JOINTS.map((n) => { const u = k.f.toBike(k.pts[n]), m = strokeAt(S.raw.stroke, k.phase, n); return [n, v(u.x - m.x, u.y - m.y)]; })) }));
+  const corrections = fixes(done);
   S.method = done.length >= 3 ? (S.stickers.on && S.ride.stickerRate > 0.8 ? 'marker' : 'corrected') : 'raw';
   S.analysis = analyseRide(S.ride.frames, { crankLength: S.bike.crankLength, corrections });
   S.setup = bikeSetup(S.frame.points, S.bike.seatAngle);
