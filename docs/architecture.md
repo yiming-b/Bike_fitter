@@ -1,0 +1,80 @@
+# How it works
+
+```
+phone browser ──video (WebRTC, direct)──► computer browser
+      │                                      │  pose model (MediaPipe, on your GPU)
+      └──set-up messages──► Python server ◄──┘  bike marks ► stroke ► advice
+```
+
+Everything runs on the computer. The server only hands out files and passes the
+short messages that let phone and browser find each other.
+
+## Main decisions
+
+**A web app with a small Python server.** Browsers already provide the camera,
+GPU inference and phone video, so there is nothing to install on the phone.
+
+**HTTPS for the phone.** Phone browsers allow the camera only on secure pages, so
+the server makes its own certificate. Set-up messages use plain polling because
+some phone browsers refuse WebSockets on such certificates.
+
+**Two listeners.** The app answers only on this computer. The network sees just the
+phone page, behind a random one-time token.
+
+**Nothing leaves the computer.** The pose library contains a usage-logging
+address. The page's security policy blocks all connections to other sites, so
+it cannot be reached. The only download is the model, once, checked by SHA-256.
+
+**The pose model is not trusted.** A 2026 study of this model (BlazePose Heavy)
+found a 15.5° RMSE for static knee angles, with an error that changes with the angle
+([10.2196/102399](https://doi.org/10.2196/102399)). The knee target is only 10° wide. So:
+
+1. After a ride, the app shows four pictures (pedal at the top, front, bottom, back). The rider drags each joint into place.
+2. Each correction is stored against the crank angle and blended around the whole stroke. A single fixed offset would not work.
+3. Optional coloured stickers replace the model's guess near each joint.
+4. Without this check, the assumed error is ±12° and the app gives almost no advice.
+
+This is also the rider's body model: segment lengths come from the corrected
+joints, and are checked against height.
+
+**Low frame rate is fine.** Each picture is placed by crank angle, found by
+fitting a circle to the ball of the foot. Many strokes together fill the circle.
+The circle's radius should equal the crank length, which checks the scale.
+
+## From posture to advice
+
+[`advisor.js`](../bikefitter/web/js/advisor.js) moves a stick figure:
+
+- Saddle moves carry the hip; thigh and lower leg keep their length.
+- Riders also move their ankles, so the leg takes only 75% of a height change (a rough reading of published data).
+- When the bar moves, back and elbow share the change.
+- A search finds the smallest set of moves that brings bad angles into range. Good angles, and misses within the measurement error, are left alone.
+- Handlebar moves become a stem length, angle and spacer choice.
+
+Because the model is approximate, saddle height goes in 10 mm stages with a new measurement each time.
+
+## Files
+
+| File | Job |
+|---|---|
+| `geometry.js`, `bikeframe.js` | Geometry; picture to millimetres |
+| `cycle.js` | Frames to one average stroke, and angles |
+| `targets.js`, `advisor.js` | Ranges; advice |
+| `tracker.js` | Follows the bike on rollers |
+| `markers.js`, `camera-check.js`, `level.js` | Stickers; live camera checks |
+| `sources.js`, `rtc.js`, `pose.js` | Cameras, phone link, pose model |
+| `simrider.js` | Simulated rider for the demo and tests |
+| `app.js` | The screens |
+| `server.py`, `certs.py`, `assets.py` | Server, certificate, model download |
+
+## Not yet validated
+
+- **No comparison with a motion-capture system or a professional fitter.** The assumed errors (±3° stickers, ±4° checked by hand, ±12° unchecked) are estimates.
+- Tests use a simulated rider, which shares some of the advice engine's assumptions.
+
+## Ideas for later
+
+- Front view, for knees moving sideways
+- Finding wheels and crank automatically
+- Learning each rider's own response from successive measurements
+- Comparing left and right sides

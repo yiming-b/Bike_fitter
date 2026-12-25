@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bikefitter"
+description = "Camera-guided bike fitting that runs on your own computer"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["aiohttp>=3.9.4", "cryptography>=42", "segno>=1.6"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+dev = ["pytest", "playwright"]
+
+[project.scripts]
+bikefitter = "bikefitter.__main__:main"
+
+[tool.setuptools]
+packages = ["bikefitter"]
+
+[tool.setuptools.package-data]
+bikefitter = ["web/*", "web/js/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "bikefitter.__version__" }

@@ -1,0 +1,136 @@
+"""Local web server.
+
+Two listeners, on purpose:
+  * the app itself, on 127.0.0.1 only;
+  * a tiny HTTPS one on the LAN that serves just the phone-camera page and the
+    connection set-up messages, guarded by a one-time random token.
+Video goes straight from phone to browser (WebRTC). It never passes through here.
+"""
+from __future__ import annotations
+
+import asyncio
+import secrets
+from pathlib import Path
+
+import segno
+from aiohttp import web
+
+WEB = Path(__file__).parent / "web"
+CSP = (
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+)
+ROLES = {"phone": "desk", "desk": "phone"}
+MAX_QUEUE = 200
+
+
+class Room:
+    """Relays connection set-up messages between one phone and one computer."""
+
+    def __init__(self) -> None:
+        self.queues = {r: asyncio.Queue(MAX_QUEUE) for r in ROLES}
+
+
+ROOMS: web.AppKey[dict] = web.AppKey("rooms", dict)
+PHONE_BASES: web.AppKey[list] = web.AppKey("phone_bases", list)
+
+
+@web.middleware
+async def headers(request: web.Request, handler):
+    try:
+        resp = await handler(request)
+    except web.HTTPException as e:
+        resp = e
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers.setdefault("Cache-Control", "no-cache")
+    if isinstance(resp, web.HTTPException):
+        raise resp
+    return resp
+
+
+def local_only(allowed_hosts: set[str]):
+    """Rejects other Host names, which blocks DNS-rebinding attacks."""
+    @web.middleware
+    async def check(request: web.Request, handler):
+        if request.host.rsplit(":", 1)[0] not in allowed_hosts:
+            raise web.HTTPForbidden(text="Open the app at http://localhost")
+        return await handler(request)
+    return check
+
+
+def _room(request: web.Request) -> tuple[Room, str]:
+    role = request.match_info["role"]
+    room = request.app[ROOMS].get(request.match_info["token"])
+    if role not in ROLES or room is None:
+        raise web.HTTPNotFound(text="This link has expired. Scan a new code.")
+    return room, role
+
+
+async def send(request: web.Request) -> web.Response:
+    room, role = _room(request)
+    msg = await request.json()
+    q = room.queues[ROLES[role]]
+    if q.full():
+        raise web.HTTPTooManyRequests()
+    q.put_nowait(msg)
+    return web.json_response({"ok": True})
+
+
+async def receive(request: web.Request) -> web.Response:
+    room, role = _room(request)
+    q = room.queues[role]
+    out = []
+    try:
+        out.append(await asyncio.wait_for(q.get(), 20))
+    except asyncio.TimeoutError:
+        pass
+    while not q.empty():
+        out.append(q.get_nowait())
+    return web.json_response(out)
+
+
+async def new_session(request: web.Request) -> web.Response:
+    rooms = request.app[ROOMS]
+    rooms.clear()  # one phone at a time; old links stop working
+    token = secrets.token_urlsafe(16)
+    rooms[token] = Room()
+    links = []
+    for base in request.app[PHONE_BASES]:
+        url = f"{base}/phone#{token}"
+        links.append({"url": url, "qr": segno.make(url, error="m").svg_data_uri(scale=6, border=3)})
+    return web.json_response({"token": token, "links": links})
+
+
+def _page(name: str):
+    async def handler(_: web.Request) -> web.FileResponse:
+        return web.FileResponse(WEB / name)
+    return handler
+
+
+def _signalling(app: web.Application, rooms: dict) -> None:
+    app[ROOMS] = rooms
+    app.router.add_post("/signal/{token}/{role}", send)
+    app.router.add_get("/signal/{token}/{role}", receive)
+
+
+def make_apps(assets: Path, phone_bases: list[str], hosts: set[str] | None = None) -> tuple[web.Application, web.Application]:
+    rooms: dict[str, Room] = {}
+    desk = web.Application(middlewares=[headers, local_only(hosts or {"localhost", "127.0.0.1"})], client_max_size=256 * 1024)
+    _signalling(desk, rooms)
+    desk[PHONE_BASES] = phone_bases
+    desk.router.add_get("/", _page("index.html"))
+    desk.router.add_get("/style.css", _page("style.css"))
+    desk.router.add_post("/api/phone-session", new_session)
+    desk.router.add_static("/js", WEB / "js")
+    assets.mkdir(parents=True, exist_ok=True)
+    desk.router.add_static("/assets", assets)
+
+    phone = web.Application(middlewares=[headers], client_max_size=256 * 1024)
+    _signalling(phone, rooms)
+    phone.router.add_get("/phone", _page("phone.html"))
+    phone.router.add_get("/phone.js", _page("phone.js"))
+    phone.router.add_get("/level.js", _page("js/level.js"))
+    return desk, phone

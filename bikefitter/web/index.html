@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bike Fitter</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <strong class="brand">Bike Fitter</strong>
+  <nav aria-label="Steps"><ol id="steps"></ol></nav>
+</header>
+<main id="main">
+  <section id="stage" aria-label="Camera picture" hidden>
+    <div id="frame"><canvas id="view"></canvas><div id="big" hidden></div></div>
+  </section>
+  <section id="panel" tabindex="-1"></section>
+</main>
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>
