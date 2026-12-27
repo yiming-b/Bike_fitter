@@ -24,7 +24,7 @@ Windows may warn about an unknown publisher.
 **Mac (macOS 12 or newer):** open the `.dmg` for your chip (`apple-silicon` for M1 and newer, otherwise
 `intel`) and drag Bike Fitter to Applications. It is not signed by Apple, so the first start is blocked:
 open **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**.
-Install Google Chrome or Edge first; Bike Fitter then gets its own window. To update, close it and drag the new version over the old one.
+Install Google Chrome or Edge first and open it once; Bike Fitter then gets its own window. To update, close it and drag the new version over the old one.
 
 **Any system, from source:** you need Python 3.10 or newer and Chrome or Edge.
 

@@ -31,6 +31,8 @@ jobs:
           cp -R "/tmp/bf/Bike Fitter.app" /Applications/
           hdiutil detach /tmp/bf
           codesign --verify --deep --strict "/Applications/Bike Fitter.app"
+          # Chrome was never opened on this machine, so macOS would wait for a click before opening it.
+          xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
           python packaging/check_app.py "/Applications/Bike Fitter.app"
       - uses: actions/upload-artifact@v4
         if: always()

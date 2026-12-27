@@ -57,8 +57,11 @@ def open_window(browser: str | None, url: str, extra: list[str]) -> subprocess.P
     return subprocess.Popen(cmd)
 
 
-async def last_window_closed(pages: server.Pages, wait_first: float = 90, wait_gone: float = 5) -> None:
-    """A Mac browser keeps running without windows, so ask the page instead. Reloading takes less than wait_gone."""
+async def last_window_closed(pages: server.Pages, wait_first: float = 600, wait_gone: float = 5) -> None:
+    """A Mac browser keeps running without windows, so ask the page instead. Reloading takes less than wait_gone.
+
+    The first wait is long because macOS may ask whether to open a newly installed browser.
+    """
     since = time.monotonic()
     while True:
         await asyncio.sleep(0.5)
