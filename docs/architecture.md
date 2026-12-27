@@ -18,6 +18,11 @@ GPU inference and phone video, so there is nothing to install on the phone.
 server and opens Microsoft Edge in app mode with a separate profile; closing the
 window stops the server. The installer adds Python and the pose model.
 
+**The Mac app works the same way**, with Chrome or Edge if installed, otherwise the
+normal browser. A Mac browser keeps running after its window closes, so each page
+holds a connection open, and the app ends when the last one is gone. macOS starts the
+browser, not the app, so camera permission belongs to the browser.
+
 **HTTPS for the phone.** Phone browsers allow the camera only on secure pages, so
 the server makes its own certificate. Set-up messages use plain polling because
 some phone browsers refuse WebSockets on such certificates.
@@ -64,6 +69,7 @@ Because the model is approximate, saddle height goes in 10 mm stages with a new 
 |---|---|
 | `geometry.js`, `bikeframe.js` | Geometry; picture to millimetres |
 | `cycle.js` | Frames to one average stroke, and angles |
+| `legs.js` | Tells the near leg from the far one: the feet are half a turn apart and turn steadily |
 | `targets.js`, `advisor.js` | Ranges; advice |
 | `tracker.js` | Follows the bike on rollers |
 | `markers.js`, `camera-check.js`, `level.js` | Stickers; live camera checks |

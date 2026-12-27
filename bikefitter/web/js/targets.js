@@ -46,5 +46,16 @@ export function targetsFor(rider) {
   return t;
 }
 
+/** What to do if a value is still out after the planned steps: [below the range, above it]. */
+export const STILL_OUT = {
+  kneeBdc: ['lower the saddle 3–5 mm at a time', 'raise the saddle 3–5 mm at a time'],
+  kneeMax: ['leave it: less bend at the top is not a problem', 'try shorter cranks; the saddle can only rise until the knee at the bottom is near its lower limit'],
+  hipClosed: ['raise the handlebar, or try shorter cranks', 'leave it: a more open hip is not a problem'],
+  trunk: ['raise the handlebar or bring it closer, or keep this if you can hold it in comfort', 'keep it if you are comfortable; lower the handlebar only if you want to be more aerodynamic'],
+  shoulder: ['the reach is short: move the handlebar forward', 'the reach is long: bring the handlebar closer'],
+  elbow: ['relax your elbows and measure again; if they stay straight, bring the handlebar closer', 'check that you are holding the bar as you normally do; if so, move it forward'],
+  kneeForward: ['leave it unless your knees hurt: the evidence for this one is weak', 'leave it unless your knees hurt: the evidence for this one is weak'],
+};
+
 /** Likely error of one angle (degrees), by how the joints were located. */
 export const ANGLE_ERROR = { marker: 3, corrected: 4, raw: 12 };

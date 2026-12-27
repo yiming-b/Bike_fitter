@@ -1,0 +1,69 @@
+# Builds and tries out the Windows and Mac apps. Pushing a tag such as v0.5.0 also publishes them.
+name: apps
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["packaging/**", "bikefitter/*.py", "pyproject.toml", ".github/workflows/apps.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install -e ".[dev,mac]"
+      - run: python -m pytest
+      - name: The demo also works in Safari's engine
+        run: python -m playwright install webkit && BIKEFITTER_TEST_BROWSER=webkit python -m pytest tests/test_demo_browser.py -k demo
+      - run: python packaging/build_mac.py
+      - name: Install from the disk image and try it
+        run: |
+          hdiutil attach dist/*.dmg -mountpoint /tmp/bf -nobrowse
+          cp -R "/tmp/bf/Bike Fitter.app" /Applications/
+          hdiutil detach /tmp/bf
+          codesign --verify --deep --strict "/Applications/Bike Fitter.app"
+          python packaging/check_app.py "/Applications/Bike Fitter.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.os }}", path: "dist/*.dmg\ncheck-*.png" }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install -e ".[dev,msi]"
+      - run: python packaging/build_msi.py
+      - name: Install and try it
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem dist/*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content install.log -Tail 60; exit $p.ExitCode }
+          python packaging/check_app.py "$env:LOCALAPPDATA\Programs\Bike Fitter\BikeFitter.exe"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows, path: "dist/*.msi\ncheck-*.png" }
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: built, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" built/dist/* --title "Bike Fitter ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
+        env: { GH_TOKEN: "${{ github.token }}" }

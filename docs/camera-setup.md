@@ -51,6 +51,8 @@ check cannot see turns under about 10°, so use a tape measure.
 - Both devices must be on the same network. **Guest and university Wi-Fi usually block this**: use the phone's hotspot, a home router or USB.
 - The certificate warning is expected. This computer made the certificate for itself.
 - Windows Firewall may block the phone, often without asking. The app shows a one-time command that allows it, for devices on your own network only. It needs administrator rights.
+- On a Mac, look in System Settings: **Network › Firewall** (if on, allow Bike Fitter) and **Privacy & Security › Local Network** (turn on your browser).
+- If the phone drops out, open its page again. Your marks are kept, so mark the bike again if the phone moved.
 - Turn off any VPN if the page still does not load.
 - If the page does not load, pick another address under the code, or start with `--lan-ip`.
 

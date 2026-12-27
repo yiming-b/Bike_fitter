@@ -15,6 +15,7 @@ dynamic = ["version"]
 [project.optional-dependencies]
 dev = ["pytest", "playwright"]
 msi = ["cx_Freeze>=8"]
+mac = ["cx_Freeze>=8"]
 
 [project.scripts]
 bikefitter = "bikefitter.__main__:main"

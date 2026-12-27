@@ -24,7 +24,7 @@ export function checkCamera({ width, height, fps, stats, body, level, marks, fra
       : stats.bright > 0.25 ? ['warn', 'Very bright areas. Avoid a window behind the rider.'] : ['ok', 'Good'];
     out.push(item('light', 'Light', st, msg));
   }
-  if (fps) out.push(item('fps', 'Frames measured per second', fps >= 8 ? 'ok' : fps >= 4 ? 'warn' : 'bad', fps >= 8 ? `${fps.toFixed(0)}` : `${fps.toFixed(1)}: slow. Pick the “full” model, or ride longer.`));
+  if (fps) out.push(item('fps', 'Frames measured per second', fps >= 8 ? 'ok' : fps >= 4 ? 'warn' : 'bad', fps >= 8 ? `${fps.toFixed(0)}` : `${fps.toFixed(1)}: slow. Choose the “Full” pose model under More options, or ride longer.`));
   if (level) {
     const p = Math.abs(level.pitch), r = Math.abs(level.roll);
     out.push(item('pitch', 'Lens level', p <= 4 ? 'ok' : p <= 10 ? 'warn' : 'bad', p <= 4 ? 'Level' : `Tilt the phone ${level.pitch > 0 ? 'down' : 'up'} ${p.toFixed(0)}°, and change its height instead of its tilt.`));

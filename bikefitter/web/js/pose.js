@@ -31,4 +31,5 @@ export function sideJoints(points, side) {
   const all = Object.values(seen), legs = Math.min(seen.hip, seen.knee, seen.ankle);
   return { j, vis: legs < 0.4 ? Math.min(legs, 0.49) : all.reduce((a, b) => a + b, 0) / all.length };
 }
-export const likelySide = (points) => (sideJoints(points, 'left').vis > sideJoints(points, 'right').vis ? 'left' : 'right');
+/** The side nearest the camera, from which way the rider faces: hands ahead of hips. Steadier than asking which side is clearer. */
+export const likelySide = (p) => (p[15].x + p[16].x < p[23].x + p[24].x ? 'left' : 'right');

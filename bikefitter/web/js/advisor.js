@@ -2,7 +2,7 @@
 // for the smallest set of changes that brings the rider into range.
 import { v, add, sub, mul, dot, dist, norm, polar, circleJoin, flexionAt, elevation, angleAt, clamp, mean, rad } from './geometry.js';
 import { strokeMetrics } from './cycle.js';
-import { METRICS, ANGLE_ERROR } from './targets.js';
+import { METRICS, ANGLE_ERROR, STILL_OUT } from './targets.js';
 
 // Riders absorb part of a saddle-height change at the ankle. The knee changes
 // reported by Ferrer-Roca et al. 2014 and by Bini et al. 2011 are very roughly
@@ -177,6 +177,17 @@ export function chooseStem(hw, want) {
 }
 
 // ---- Written advice ----
+/** One plain sentence for a line of the results table. single: metrics if only that step is done. */
+export function whatToDo(r, { steps, single, after, limit }) {
+  if (r.status === 'unknown') return 'Check the joints and measure again.';
+  const left = outside(after, r.range), still = Math.abs(left) > limit, show = `${Math.round(after)}${r.unit}`;
+  if (r.status !== 'off') return still ? `The steps may push this to ${show}. Check it when you measure again.` : r.status === 'borderline' ? 'Too close to call. No change needed.' : '';
+  const helps = steps.filter((s, i) => single[i] && Math.abs(outside(single[i][r.key], r.range)) < 0.85 * Math.abs(r.off));
+  const which = helps.length && `Step${helps.length > 1 ? 's' : ''} ${helps.map((s) => s.priority).join(' and ')}`, then = STILL_OUT[r.key][(still ? left : r.off) > 0 ? 1 : 0];
+  const parts = helps.some((s) => s.limited) ? ' Your present parts may not reach that far.' : '';
+  if (!helps.length) return still ? `No step here fixes this. ${then[0].toUpperCase()}${then.slice(1)}.` : 'The steps together should fix this.';
+  return still ? `${which} should bring it closer, to about ${show}. If it is still out when you measure again, ${then}.` : `${which} should fix this.${parts}`;
+}
 const mm = (x) => `${Math.round(Math.abs(x))} mm`;
 /**
  * hw: hardware the rider described. setup: from bikeSetup().
@@ -253,5 +264,8 @@ export function buildPlan({ analysis, targets, setup, hw, method = 'corrected', 
   if (method === 'raw') notes.push('Joint positions have not been checked by you, so angles can be off by 10° or more. Check the joints before you touch the bike.');
   if (symptoms.length) notes.push('You reported pain or numbness. Pain that lasts, or any numbness that does not go away soon after riding, should be seen by a clinician.');
   steps.forEach((s, i) => { s.priority = i + 1; if (!s.why) s.why = i ? 'keeps the rest of your position in range after the changes above' : 'brings several near-limit angles back together'; });
+  const alone = { 'saddle-height': { saddleUp: c.saddleUp }, 'saddle-setback': { saddleBack: c.saddleBack }, bar: { barUp: c.barUp, barForward: c.barForward } };
+  const single = steps.map((s) => alone[s.part] && strokeMetrics(predictStroke(analysis.stroke, alone[s.part], { seatAngle }).stroke));
+  for (const r of table) r.todo = whatToDo(r, { steps, single, after: opt.metrics[r.key], limit: borderline(r.key, ANGLE_ERROR[method]) });
   return { steps, notes, table, prediction: opt.metrics, predictedStroke: opt.stroke, change: c, optimum: opt };
 }

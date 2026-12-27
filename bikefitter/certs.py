@@ -7,6 +7,7 @@ import ipaddress
 import os
 import re
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -56,6 +57,27 @@ def windows_adapters() -> list[tuple[str, int, bool, list[str]]]:
     return out
 
 
+def mac_adapters(ports: str, ifconfig: str) -> list[tuple[str, int, bool, list[str]]]:
+    """The same list, from the output of two macOS commands. Only "en" devices are real adapters."""
+    names = {dev: name for name, dev in re.findall(r"Hardware Port: (.+)\nDevice: (\S+)", ports)}
+    out = []
+    for block in re.split(r"\n(?=\S)", ifconfig):
+        m = re.match(r"(en\d+):", block)
+        if m and "status: inactive" not in block:
+            name = names.get(m[1], m[1])
+            out.append((name, WIFI if "Wi-Fi" in name else ETHERNET, True, re.findall(r"^\s+inet (\S+)", block, re.M)))
+    return out
+
+
+def adapters() -> list[tuple[str, int, bool, list[str]]]:
+    if sys.platform == "win32":
+        return windows_adapters()
+    if sys.platform == "darwin":
+        return mac_adapters(*(subprocess.run(c, capture_output=True, text=True, timeout=5).stdout
+                              for c in (["/usr/sbin/networksetup", "-listallhardwareports"], ["/sbin/ifconfig"])))
+    return []
+
+
 def reachable(adapters: list[tuple[str, int, bool, list[str]]]) -> list[str]:
     """Addresses a phone could use: real Wi-Fi first, then real Ethernet."""
     real = [a for a in adapters if a[1] in (WIFI, ETHERNET) and a[2] and not VIRTUAL.search(a[0])]
@@ -66,13 +88,12 @@ def reachable(adapters: list[tuple[str, int, bool, list[str]]]) -> list[str]:
 
 def lan_addresses() -> list[str]:
     """This computer's addresses that a phone could reach, the best first."""
-    if sys.platform == "win32":
-        try:
-            good = [ip for ip in reachable(windows_adapters()) if not ipaddress.ip_address(ip).is_link_local]
-        except (OSError, ValueError):
-            good = []
-        if good:
-            return list(dict.fromkeys(good))
+    try:
+        good = [ip for ip in reachable(adapters()) if not ipaddress.ip_address(ip).is_link_local]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        good = []
+    if good:
+        return list(dict.fromkeys(good))
     found: list[str] = []
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:

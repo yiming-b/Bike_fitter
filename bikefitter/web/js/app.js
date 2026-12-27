@@ -7,9 +7,11 @@ import { PatchTracker, toGray } from './tracker.js';
 import { findSticker, sampleColour, isUsableColour, STICKER_JOINTS } from './markers.js';
 import { checkCamera, imageStats } from './camera-check.js';
 import { PoseEngine, sideJoints, likelySide } from './pose.js';
+import { LegTracker, swapLegs } from './legs.js';
 import { DemoSource, openWebcam, openFile, fromStream, listCameras } from './sources.js';
 import { openPhoneLink } from './rtc.js';
 
+const MAC = navigator.userAgent.includes('Macintosh');
 // ---------- small helpers ----------
 const $ = (id) => document.getElementById(id);
 function h(tag, props = {}, ...kids) {
@@ -65,27 +67,40 @@ function show(img = work) {
 }
 const U = () => view.width / 1000; // line widths that suit any resolution
 function dot(p, col, r = 6) { vc.fillStyle = col; vc.strokeStyle = '#000a'; vc.lineWidth = 2 * U(); vc.beginPath(); vc.arc(p.x, p.y, r * U(), 0, 7); vc.fill(); vc.stroke(); }
-function skeleton(j, col = '#f2b632') {
-  vc.lineWidth = 4 * U(); vc.lineCap = vc.lineJoin = 'round'; vc.strokeStyle = col; vc.beginPath();
+function skeleton(j, col = '#ffc21a', far = null) {
+  if (far) skeleton(far, '#ffffff70');
+  const main = far || !col.endsWith('70');
+  vc.lineWidth = (main ? 4 : 2) * U(); vc.lineCap = vc.lineJoin = 'round'; vc.strokeStyle = col; vc.beginPath();
   for (const chain of [['wrist', 'elbow', 'shoulder', 'hip', 'knee', 'ankle', 'heel', 'toe', 'ankle']]) chain.forEach((k, i) => (i ? vc.lineTo(j[k].x, j[k].y) : vc.moveTo(j[k].x, j[k].y)));
-  vc.stroke(); for (const k of JOINTS) dot(j[k], col, 5);
+  vc.stroke(); if (main) for (const k of JOINTS) dot(j[k], col, 5);
 }
-/** Joints in picture pixels: pose model or demo, then stickers if used. */
-function detect() {
+/**
+ * Joints in picture pixels: pose model or demo, then stickers if used.
+ * With track ({legs, t, f}), the two legs are told apart by how they turn.
+ */
+function detect(track) {
   if (S.source.demo) return S.source.detect();
   const pts = S.engine?.detect(work); if (!pts) return null;
-  const d = sideJoints(pts, S.frame?.side || likelySide(pts));
+  const side = S.frame?.side || likelySide(pts), d = sideJoints(pts, side), other = sideJoints(pts, side === 'left' ? 'right' : 'left');
+  d.far = other.j;
+  if (track?.f) {
+    const mm = (j) => Object.fromEntries(Object.entries(j).map(([k, p]) => [k, track.f.toBike(p)]));
+    const r = track.legs.add(track.t, mm(d.j), mm(d.far), d.vis, other.vis); d.swapped = r.swapped;
+    if (r.swapped) { const near = d.j; d.j = swapLegs(near, d.far); d.far = swapLegs(d.far, near); }
+    d.seen = [d.vis, other.vis];
+    d.vis = r.ok ? d.seen[r.swapped ? 1 : 0] : Math.min(d.vis, 0.4);
+  }
   if (S.stickers.on && S.stickers.colour) {
     const leg = dist(d.j.hip, d.j.knee) + dist(d.j.knee, d.j.ankle), r = Math.max(24, leg * 0.16);
     const pad = r + 4, xs = STICKER_JOINTS.map((k) => d.j[k].x), ys = STICKER_JOINTS.map((k) => d.j[k].y);
     const x0 = Math.max(0, Math.floor(Math.min(...xs) - pad)), y0 = Math.max(0, Math.floor(Math.min(...ys) - pad));
     const x1 = Math.min(work.width, Math.ceil(Math.max(...xs) + pad)), y1 = Math.min(work.height, Math.ceil(Math.max(...ys) + pad));
-    d.found = 0;
+    d.found = 0; d.hit = [];
     if (x1 > x0 && y1 > y0) {
       const img = wc.getImageData(x0, y0, x1 - x0, y1 - y0);
       for (const k of STICKER_JOINTS) {
         const q = findSticker(img, v(d.j[k].x - x0, d.j[k].y - y0), S.stickers.colour, r);
-        if (q) { d.j[k] = v(q.x + x0, q.y + y0); d.found++; }
+        if (q) { d.j[k] = v(q.x + x0, q.y + y0); d.found++; d.hit.push(k); }
       }
     }
   }
@@ -122,11 +137,12 @@ function go(i) {
 }
 function render() {
   const can = reach();
-  $('steps').replaceChildren(...STEPS.map((n, i) => h('li', {}, h('button', { type: 'button', disabled: !can[i], ariaCurrent: i === S.step ? 'step' : null, onclick: () => go(i) }, `${i + 1}. ${n}`))));
-  const split = S.step >= 2 && S.step <= 5;
+  $('steps').replaceChildren(...STEPS.map((n, i) => h('li', {}, h('button', { type: 'button', className: can[i] && i < S.step ? 'done' : '', disabled: !can[i], ariaCurrent: i === S.step ? 'step' : null, onclick: () => go(i) }, h('i', {}, can[i] && i < S.step ? '✓' : `${i + 1}`), h('span', {}, n)))));
+  const split = (S.step === 2 && showLive()) || (S.step > 2 && S.step <= 5);
   $('main').className = split ? 'split' : ''; $('stage').hidden = !split;
   $('panel').replaceChildren(...[riderStep, bikeStep, cameraStep, markStep, rideStep, jointStep, resultStep][S.step]().flat().filter(Boolean));
 }
+const actions = (...kids) => h('div', { className: 'actions' }, kids);
 const field = (label, input, hint) => h('label', { className: 'f' }, label, input, hint && h('small', {}, hint));
 function number(obj, key, { min, max, step = 1, optional = false, scale = 1 } = {}) {
   return h('input', { type: 'number', name: key, min, max, step, required: !optional, value: obj[key] == null ? '' : obj[key] / scale, oninput: (e) => { if (e.target.checkValidity()) obj[key] = e.target.value === '' ? null : +e.target.value * scale; } });
@@ -134,7 +150,7 @@ function number(obj, key, { min, max, step = 1, optional = false, scale = 1 } = 
 const select = (obj, key, options, cast = (x) => x) => h('select', { name: key, onchange: (e) => { obj[key] = cast(e.target.value); } }, Object.entries(options).map(([val, text]) => h('option', { value: val, selected: String(obj[key]) === val }, text)));
 function nextIfValid(i) {
   const bad = $('panel').querySelector('input:invalid');
-  if (bad) { bad.focus(); bad.reportValidity(); return; }
+  if (bad) { const d = bad.closest('details'); if (d) d.open = true; bad.focus(); bad.reportValidity(); return; }
   store.set('rider', S.rider); store.set('bike', S.bike); go(i);
 }
 
@@ -150,7 +166,7 @@ function riderStep() {
     h('h2', {}, 'Any discomfort when riding?'),
     h('fieldset', { className: 'checks' }, Object.entries(SYMPTOMS).map(([k, t]) => h('label', {}, h('input', { type: 'checkbox', checked: set.has(k), onchange: (e) => { e.target.checked ? set.add(k) : set.delete(k); r.symptoms = [...set]; } }), t))),
     h('p', { className: 'note' }, 'This is a guide, not medical advice. See a clinician about pain that lasts or numbness that does not go away.'),
-    h('div', { className: 'row' }, btn('Next: the bike', () => nextIfValid(1), 'main'), btn('Try the demo', () => { setSource(new DemoSource({ rollers: false })); Object.assign(S.bike, { support: 'trainer', crankLength: 172.5, rim: 622, tyre: 28, wheelbase: null }); go(2); })),
+    actions(btn('Next: the bike', () => nextIfValid(1), 'main'), btn('Try the demo', () => { setSource(new DemoSource({ rollers: false })); Object.assign(S.bike, { support: 'trainer', crankLength: 172.5, rim: 622, tyre: 28, wheelbase: null }); go(2); })),
   ];
 }
 
@@ -158,27 +174,29 @@ function bikeStep() {
   const b = S.bike, o = { optional: true, min: 0, max: 200 };
   return [
     h('h1', {}, 'About the bike'),
-    h('h2', {}, 'Needed for measuring'),
+    h('p', { className: 'soft' }, 'These set the scale, so check them against the bike.'),
     h('div', { className: 'grid' },
       field('How is the bike held?', select(b, 'support', { trainer: 'Trainer (bike stays still)', rollers: 'Rollers (bike moves about)' })),
       field('Crank length (mm)', number(b, 'crankLength', { min: 130, max: 200, step: 0.5 }), 'Stamped inside the crank arm.'),
       field('Front wheel size', select(b, 'rim', { 622: '700c / 29"', 584: '650b / 27.5"', 559: '26"', 571: '650c' }, Number)),
       field('Tyre width (mm)', number(b, 'tyre', { min: 18, max: 80 }), 'Printed on the tyre. 1 inch is 25 mm.'),
       field('Wheelbase (mm), if known', number(b, 'wheelbase', { min: 850, max: 1400, optional: true }), 'From the maker’s size chart. Improves the scale.')),
-    h('h2', {}, 'What can be adjusted'),
-    h('p', { className: 'soft' }, 'Leave a box empty if you do not know. The advice then cannot warn you about that limit.'),
-    h('div', { className: 'grid' },
-      field('Stem length (mm)', number(b, 'stemLength', { min: 30, max: 150, optional: true }), 'Leave empty for one-piece bars or a quill stem.'),
-      field('Stem angle (°)', number(b, 'stemAngle', { min: -40, max: 40 }), 'Negative when it points down (most road stems: −6).'),
-      field('Spacers under the stem (mm)', number(b, 'spacersBelow', { min: 0, max: 80 })),
-      field('Spacers above the stem (mm)', number(b, 'spacersAbove', { min: 0, max: 80 })),
-      field('Seatpost can go up (mm)', number(b, 'seatpostUp', o), 'Until its minimum-insertion mark.'),
-      field('Seatpost can go down (mm)', number(b, 'seatpostDown', o)),
-      field('Saddle can slide back (mm)', number(b, 'railsBack', { ...o, max: 60 }), 'Stay within the marks on the rails.'),
-      field('Saddle can slide forward (mm)', number(b, 'railsForward', { ...o, max: 60 })),
-      field('Seat tube angle (°)', number(b, 'seatAngle', { min: 65, max: 82, step: 0.1 }), 'From the size chart; 73–74 is typical for road.'),
-      field('Head tube angle (°)', number(b, 'headAngle', { min: 60, max: 76, step: 0.1 }))),
-    h('div', { className: 'row' }, btn('Next: the camera', () => nextIfValid(2), 'main'), btn('Back', () => go(0))),
+    h('details', { className: 'panelbox', open: store.get('bikeMore', false), ontoggle: (e) => store.set('bikeMore', e.target.open) }, h('summary', {}, 'What can be adjusted', h('small', {}, 'Optional. It lets the advice fit your parts.')),
+      h('p', { className: 'soft' }, 'Leave a box empty if you do not know. The advice then cannot warn you about that limit.'),
+      h('h3', {}, 'Handlebar'), h('div', { className: 'grid' },
+        field('Stem length (mm)', number(b, 'stemLength', { min: 30, max: 150, optional: true }), 'Leave empty for one-piece bars or a quill stem.'),
+        field('Stem angle (°)', number(b, 'stemAngle', { min: -40, max: 40 }), 'Negative when it points down (most road stems: −6).'),
+        field('Spacers under the stem (mm)', number(b, 'spacersBelow', { min: 0, max: 80 })),
+        field('Spacers above the stem (mm)', number(b, 'spacersAbove', { min: 0, max: 80 }))),
+      h('h3', {}, 'Saddle'), h('div', { className: 'grid' },
+        field('Seatpost can go up (mm)', number(b, 'seatpostUp', o), 'Until its minimum-insertion mark.'),
+        field('Seatpost can go down (mm)', number(b, 'seatpostDown', o)),
+        field('Saddle can slide back (mm)', number(b, 'railsBack', { ...o, max: 60 }), 'Stay within the marks on the rails.'),
+        field('Saddle can slide forward (mm)', number(b, 'railsForward', { ...o, max: 60 }))),
+      h('h3', {}, 'Frame'), h('div', { className: 'grid' },
+        field('Seat tube angle (°)', number(b, 'seatAngle', { min: 65, max: 82, step: 0.1 }), 'From the size chart; 73–74 is typical for road.'),
+        field('Head tube angle (°)', number(b, 'headAngle', { min: 60, max: 76, step: 0.1 })))),
+    actions(btn('Next: the camera', () => nextIfValid(2), 'main'), btn('Back', () => go(0))),
   ];
 }
 
@@ -191,56 +209,113 @@ const GUIDE = `<svg class="guide" viewBox="0 0 520 210" role="img" aria-label="C
 function guide() { const d = h('div'); d.innerHTML = GUIDE; return d; } // constant markup only
 
 const checkList = (items) => h('ul', { className: 'status' }, items.map((c) => h('li', { className: c.status }, h('b', {}, c.label), c.msg)));
-function cameraStep() {
-  const checks = h('div'), cams = h('select', { ariaLabel: 'Webcam' }), phoneBox = h('div');
-  const list = async () => { const c = await listCameras().catch(() => []); cams.replaceChildren(...c.map((d, i) => h('option', { value: d.deviceId }, d.label || `Camera ${i + 1}`))); };
-  list();
-  const use = async (get) => { try { const s = await get(); if (!s) return; setSource(s); S.level = null; render(); } catch (e) { toast(e.name === "NotAllowedError" ? 'Camera access was blocked. Allow it in the address bar and try again.' : `Could not open it: ${e.message || e.name}`); } };
-  const phone = async () => {
-    S.link?.close();
-    try {
-      S.link = await openPhoneLink({
-        onStream: (st) => use(() => fromStream(st, 'Phone')), onLevel: (l) => { S.level = l; },
-        onState: (s) => { const m = { 'phone-open': 'Phone found. Tap “Start camera” on it.', disconnected: 'Phone connection interrupted.', failed: 'The phone could not connect. Try home Wi-Fi or a phone hotspot.', expired: 'The phone link expired. Make a new code.' }[s]; if (m) toast(m); },
-      });
-    } catch { return toast('Could not make a phone link.'); }
-    const links = S.link.links;
-    if (!links.length) return phoneBox.replaceChildren(h('p', { className: 'note' }, 'This computer is not on a network, so a phone cannot reach it.'));
-    const pick = (l) => [h('img', { className: 'qr', src: l.qr, alt: 'Code to scan with the phone' }), h('p', { className: 'url soft' }, l.url)];
-    const holder = h('div', {}, pick(links[0]));
-    phoneBox.replaceChildren(h('p', {}, 'Join the same Wi-Fi, then scan this with the phone camera.'), holder,
-      links.length > 1 ? field('Not loading? Try another address', h('select', { onchange: (e) => holder.replaceChildren(...pick(links[e.target.value])) }, links.map((l, i) => h('option', { value: i }, new URL(l.url).hostname)))) : '',
-      h('details', {}, h('summary', {}, 'Page not loading on the phone?'),
-        h('ol', {}, h('li', {}, 'Put the phone on the same Wi-Fi as this computer, not mobile data.'), h('li', {}, 'Turn off any VPN on both.'),
-          h('li', {}, 'Windows Firewall may be blocking it, often without asking. Open PowerShell as administrator and run this once:',
-            h('code', { className: 'cmd' }, `New-NetFirewallRule -DisplayName 'Bike Fitter phone camera' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${new URL(links[0].url).port || 443} -RemoteAddress LocalSubnet`))),
-        h('p', { className: 'soft' }, 'No administrator rights? Use a webcam, or film with the phone, copy the video here and choose “Open a video”.')),
-      h('p', { className: 'soft' }, 'The phone will warn that the certificate is not trusted. That is expected: this computer made it. Choose “Advanced” or “Show details”, then continue.'));
-  };
+/** Problems in full; everything that is fine in one line. */
+function checkSummary(items) {
+  const rank = { bad: 0, warn: 1, unknown: 2 }, todo = items.filter((c) => c.status !== 'ok').sort((x, y) => rank[x.status] - rank[y.status]), fine = items.filter((c) => c.status === 'ok');
+  const n = todo.filter((c) => c.status !== 'unknown').length;
+  return [
+    h('p', { className: `verdict ${n ? 'warn' : todo.length ? '' : 'ok'}` }, n ? `${n} thing${n > 1 ? 's' : ''} to improve` : todo.length ? 'Good so far' : 'The picture looks good'),
+    todo.length ? checkList(todo) : '',
+    fine.length ? h('p', { className: 'fine' }, `✓ ${fine.map((c) => c.label).join(' · ')}`) : '',
+  ];
+}
+const icon = (body) => { const d = h('span', { className: 'icon' }); d.innerHTML = `<svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`; return d; }; // constant markup only
+const ICONS = {
+  phone: '<rect x="14" y="5" width="20" height="38" rx="4"/><path d="M22 37h4"/>',
+  webcam: '<circle cx="24" cy="20" r="14"/><circle cx="24" cy="20" r="5"/><path d="M14 43h20M24 34v9"/>',
+  file: '<rect x="5" y="10" width="38" height="28" rx="4"/><path d="M20 18v12l10-6z"/>',
+};
+const cam = { choosing: false, mode: null, status: '' }; // which part of the camera step to show
+const showLive = () => !!S.source && !cam.choosing;
+async function use(get) {
+  try {
+    const s = await get(); if (!s) return;
+    const was = S.source; // a phone that dropped and came back: carry on, keep the marks
+    if (s.phone && was?.phone && !cam.choosing && was.width && (work.width / work.height).toFixed(2) === (s.width / s.height).toFixed(2)) { S.source = s; was.stop(); toast(Object.keys(S.marks).length ? 'Phone reconnected. If it moved, mark the bike again.' : 'Phone reconnected.'); return; }
+    if (!s.phone) { S.link?.close(); S.link = null; }
+    setSource(s); S.level = null; cam.choosing = false; cam.mode = null; if (S.step === 2) go(2);
+  } catch (e) { toast(e.name === 'NotAllowedError' ? MAC ? 'Camera access was blocked. Allow it in System Settings › Privacy & Security › Camera, for your browser, and try again.' : 'Camera access was blocked. Allow it in the address bar and try again.' : e.name === 'NotFoundError' ? 'No webcam was found. Plug one in, or use a phone.' : `Could not open it: ${e.message || e.name}`); }
+}
+const deviceOf = (s) => s.el.srcObject?.getVideoTracks()[0]?.getSettings().deviceId;
+async function useWebcam(id) {
+  const saved = store.get('webcam', null);
+  await use(async () => {
+    let s; if (id) s = await openWebcam(id); else { try { s = await openWebcam(saved || undefined); } catch (e) { if (!saved || e.name === 'NotAllowedError') throw e; s = await openWebcam(); } }
+    s.webcam = true; if (id) store.set('webcam', id); return s;
+  });
+}
+async function usePhone() {
+  S.link?.close(); S.link = null; cam.mode = 'phone'; cam.status = 'Waiting for the phone…';
+  const tell = (t) => { cam.status = t; const e = $('phone-status'); if (e) e.textContent = t; else toast(t); };
+  try {
+    S.link = await openPhoneLink({
+      onStream: (st) => use(async () => Object.assign(await fromStream(st, 'Phone'), { phone: true })), onLevel: (l) => { S.level = l; },
+      onState: (s) => { const m = { 'phone-open': 'Phone found. Now tap “Start camera” on it.', disconnected: 'Phone connection interrupted.', failed: 'The phone could not connect. Try home Wi-Fi or a phone hotspot.', expired: 'The phone link expired. Go back and choose the phone again.' }[s]; if (m) tell(m); },
+    });
+  } catch { cam.mode = null; toast('Could not make a phone link.'); }
+  if (S.step === 2) go(2);
+}
+function cameraStep() { return showLive() ? cameraLive() : cam.mode === 'phone' && S.link ? cameraPhone() : cameraChoose(); }
+
+/** 1 of 3: one question, three answers. */
+function cameraChoose() {
   const file = h('input', { type: 'file', accept: 'video/*', hidden: true, onchange: (e) => e.target.files[0] && use(() => openFile(e.target.files[0])) });
-  if (S.source) runCamera(checks); else { view.width = 1280; view.height = 720; vc.fillStyle = '#14181a'; vc.fillRect(0, 0, 1280, 720); vc.fillStyle = '#a3aeb2'; vc.font = '30px system-ui'; vc.textAlign = 'center'; vc.fillText('Choose a camera to begin', 640, 365); }
+  const card = (id, title, text, onclick, tag) => h('button', { type: 'button', className: 'card', onclick }, icon(ICONS[id]), h('b', {}, title), h('span', {}, text), tag ? h('em', {}, tag) : '');
+  return [
+    h('h1', {}, 'What will film you?'),
+    h('p', { className: 'soft' }, 'It stands to the side of the bike, 3–4 m away, at saddle height.'),
+    h('div', { className: 'cards' },
+      card('phone', 'Use a phone', 'Best picture, and easy to place. No app needed.', usePhone, 'Recommended'),
+      card('webcam', 'Use a webcam', 'One that you can move to the side of the bike.', () => useWebcam()),
+      card('file', 'Open a video', 'A side-on ride you have already filmed.', () => file.click())), file,
+    h('p', { className: 'soft' }, 'Just looking? ', h('button', { type: 'button', className: 'link', onclick: () => use(() => new DemoSource({ rollers: rollers() })) }, 'Use the demo rider')),
+    actions(S.source ? btn(`Keep using: ${S.source.label}`, () => { cam.choosing = false; go(2); }, 'main') : '', btn('Back', () => go(1))),
+  ];
+}
+/** 2 of 3, for phones only: connect it. */
+function cameraPhone() {
+  const links = S.link.links, leave = () => { S.link?.close(); S.link = null; cam.mode = null; go(2); };
+  if (!links.length) return [h('h1', {}, 'Connect your phone'), h('p', { className: 'note' }, 'This computer is not on a network, so a phone cannot reach it. Join Wi-Fi and try again.'), actions(btn('Choose something else', leave))];
+  const code = h('div', { className: 'code' }), pick = (l) => code.replaceChildren(h('img', { className: 'qr', src: l.qr, alt: 'Code to scan with the phone' }), h('p', { className: 'url soft' }, l.url)); pick(links[0]);
+  return [
+    h('h1', {}, 'Connect your phone'),
+    h('div', { className: 'connect' }, code, h('div', {},
+      h('ol', { className: 'how' }, h('li', {}, h('b', {}, 'Join the same Wi-Fi'), 'as this computer.'), h('li', {}, h('b', {}, 'Scan the code'), 'with the phone’s camera and open the link.'),
+        h('li', {}, h('b', {}, 'Accept the warning'), 'Choose “Advanced” or “Show details”, then continue. It appears because this computer made its own certificate.'), h('li', {}, h('b', {}, 'Tap “Start camera”'), 'and turn the phone sideways.')),
+      h('p', { className: 'waiting', id: 'phone-status', role: 'status' }, cam.status))),
+    h('details', {}, h('summary', {}, 'Page not loading on the phone?'),
+      h('ol', {}, h('li', {}, 'Check that the phone is on Wi-Fi, not mobile data.'), h('li', {}, 'Turn off any VPN on both.'),
+        MAC ? h('li', {}, 'In System Settings, look at Network › Firewall: if it is on, allow Bike Fitter. Then look at Privacy & Security › Local Network: turn on your browser.')
+          : h('li', {}, 'Windows Firewall may be blocking it, often without asking. Open PowerShell as administrator and run this once:',
+          h('code', { className: 'cmd' }, `New-NetFirewallRule -DisplayName 'Bike Fitter phone camera' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${new URL(links[0].url).port || 443} -RemoteAddress LocalSubnet`))),
+      links.length > 1 ? field('Or try another address', h('select', { onchange: (e) => pick(links[e.target.value]) }, links.map((l, i) => h('option', { value: i }, new URL(l.url).hostname)))) : '',
+      h('p', { className: 'soft' }, 'No administrator rights? Use a webcam, or film with the phone, copy the video here and choose “Open a video”.')),
+    actions(btn('Choose something else', leave)),
+  ];
+}
+/** 3 of 3: check the picture. */
+function cameraLive() {
+  const checks = h('div', { className: 'checkbox' }, h('p', { className: 'verdict' }, 'Checking the picture…')), src = S.source, real = src.live && !src.demo, other = h('div');
+  if (src.webcam) listCameras().then((c) => { if (c.length > 1) other.replaceChildren(field('Webcam', h('select', { onchange: (e) => useWebcam(e.target.value) }, c.map((d, i) => h('option', { value: d.deviceId, selected: d.deviceId === deviceOf(src) }, d.label || `Camera ${i + 1}`))))); }).catch(() => {});
+  runCamera(checks);
   const roll = h('input', { type: 'checkbox', checked: S.demoRollers, onchange: (e) => { S.demoRollers = e.target.checked; S.bike.support = S.demoRollers ? 'rollers' : 'trainer'; use(() => new DemoSource({ rollers: S.demoRollers })); } });
   return [
-    h('h1', {}, 'Set up the camera'),
-    S.source ? h('p', {}, `Using: ${S.source.label}`) : '',
-    guide(),
-    h('div', { className: 'row' }, btn('Use a phone', phone, S.source ? '' : 'main'), btn('Use a webcam', () => use(async () => { const s = await openWebcam(cams.value); list(); return s; })), btn('Open a video', () => file.click()), btn('Demo', () => use(() => new DemoSource({ rollers: rollers() }))), file),
-    field('Webcam', cams), phoneBox,
-    S.source?.demo ? h('label', { className: 'row' }, roll, 'Put the demo bike on rollers') : '',
-    S.source ? [h('h2', {}, 'Live checks'), checks,
-      h('p', { className: 'soft' }, 'Best check that the camera is square: measure from the lens to each wheel axle. The two distances should match within 5 cm.')] : '',
-    h('h2', {}, 'Options'),
-    field('Pose model', h('select', { onchange: (e) => { S.model = e.target.value; store.set('model', S.model); if (S.source) render(); } }, [['heavy', 'Heavy – most accurate'], ['full', 'Full – faster']].map(([k, t]) => h('option', { value: k, selected: S.model === k }, t)))),
-    stickerBox(),
-    h('div', { className: 'row' }, btn('Next: mark the bike', () => go(3), 'main', { disabled: !S.source }), btn('Back', () => go(1))),
+    h('h1', {}, 'Check the picture'),
+    h('div', { className: 'using' }, h('span', {}, `Using: ${src.label}`), h('button', { type: 'button', className: 'link', onclick: () => { cam.choosing = true; go(2); } }, 'Change')),
+    other, src.demo ? h('label', { className: 'tick' }, roll, 'Put the demo bike on rollers') : '',
+    checks,
+    h('details', { open: real && !store.get('placed', false) }, h('summary', {}, 'Where to put the camera'), guide(),
+      h('p', { className: 'soft' }, 'To check that it is square, measure from the lens to each wheel axle. The two distances should match within 5 cm.')),
+    src.demo ? '' : h('details', { open: S.stickers.on }, h('summary', {}, 'More options'), stickerBox(),
+      field('Pose model', h('select', { onchange: (e) => { S.model = e.target.value; store.set('model', S.model); go(2); } }, [['heavy', 'Heavy – most accurate'], ['full', 'Full – faster']].map(([k, t]) => h('option', { value: k, selected: S.model === k }, t))), 'Choose “Full” if the frame rate is low.')),
+    actions(btn('Next: mark the bike', () => { if (real) store.set('placed', true); go(3); }, 'main'), btn('Back', () => go(1))),
   ];
 }
 function stickerBox() {
   const st = S.stickers, c = st.colour;
-  return h('div', {}, h('h2', {}, 'Coloured stickers (more accurate)'),
-    h('p', { className: 'soft' }, 'Put 2–3 cm round stickers of one bright colour, not found elsewhere in view, on the hip bone at the side, outer knee, outer ankle bone, shoulder tip, outer elbow and wrist.'),
-    h('label', {}, h('input', { type: 'checkbox', checked: st.on, onchange: (e) => { st.on = e.target.checked; render(); } }), ' I am wearing stickers'),
-    st.on ? h('p', { className: 'note' }, c ? `Sticker colour set (rgb ${c.map(Math.round).join(', ')}). Click another sticker to change it.` : 'Now click one of the stickers in the picture.') : '');
+  return h('div', {}, h('label', { className: 'tick' }, h('input', { type: 'checkbox', checked: st.on, onchange: (e) => { st.on = e.target.checked; go(2); } }), 'I am wearing coloured stickers'),
+    h('p', { className: 'soft' }, 'They make the joints more accurate. Use 2–3 cm round stickers in one bright colour, on the hip bone, outer knee, ankle bone, shoulder tip, outer elbow and wrist.'),
+    st.on ? h('p', { className: 'note' }, c ? 'Sticker colour set. Click another sticker to change it.' : 'Now click one of the stickers in the picture.') : '');
 }
 async function runCamera(checks) {
   if (S.stickers.on) {
@@ -252,15 +327,15 @@ async function runCamera(checks) {
     };
   }
   await needEngine();
-  let last = 0, fps = 0, shown = 0;
+  let last = 0, fps = 0, shown = 0, seen = 0;
   loop((t) => {
     const a = performance.now(), d = detect(); show();
-    if (d) skeleton(d.j, d.vis >= 0.6 ? '#5fd38d' : '#f2b632');
-    if (last) fps = fps ? fps * 0.9 + 0.1 * (1000 / Math.max(1, a - last)) : 1000 / Math.max(1, a - last);
+    if (d) skeleton(d.j, d.vis >= 0.6 ? '#5fd38d' : '#ffc21a', d.far);
+    if (last && ++seen > 4) fps = fps ? fps * 0.9 + 0.1 * (1000 / Math.max(1, a - last)) : 1000 / Math.max(1, a - last);
     last = a;
     if (a - shown > 500) {
       shown = a;
-      checks.replaceChildren(checkList(checkCamera({ width: S.source.width, height: S.source.height, fps, stats: imageStats(gray().img), body: d && { points: Object.values(d.j).map((p) => v(p.x * S.source.width / work.width, p.y * S.source.height / work.height)), vis: d.vis }, level: S.level })));
+      checks.replaceChildren(...checkSummary(checkCamera({ width: S.source.width, height: S.source.height, fps, stats: imageStats(gray().img), body: d && { points: Object.values(d.j).map((p) => v(p.x * S.source.width / work.width, p.y * S.source.height / work.height)), vis: d.vis }, level: S.level })).filter(Boolean));
     }
   });
 }
@@ -287,7 +362,7 @@ const at = (e) => { const r = view.getBoundingClientRect(); return v(((e.clientX
 function drawLoupe(c, img, p) {
   const x = c.getContext('2d'), z = 4, n = c.width / z; x.imageSmoothingEnabled = false; x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
   x.drawImage(img, p.x - n / 2, p.y - n / 2, n, n, 0, 0, c.width, c.height);
-  x.strokeStyle = '#f2b632'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(c.width / 2, 0); x.lineTo(c.width / 2, c.height); x.moveTo(0, c.height / 2); x.lineTo(c.width, c.height / 2); x.stroke();
+  x.strokeStyle = '#ffc21a'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(c.width / 2, 0); x.lineTo(c.width / 2, c.height); x.moveTo(0, c.height / 2); x.lineTo(c.width, c.height / 2); x.stroke();
 }
 /** Drag, click-to-place and arrow keys for a set of named points. */
 function pointEditor({ img, get, set, names, current, select: pick, draw, loupe }) {
@@ -310,12 +385,15 @@ function pointEditor({ img, get, set, names, current, select: pick, draw, loupe 
 }
 function markStep() {
   const defs = [...MARKS, ...(rollers() ? TRACKS : [])], names = defs.map((d) => d[0]);
-  const loupe = h('canvas', { className: 'loupe', width: 180, height: 180 }), list = h('div'), info = h('div');
+  const loupe = h('canvas', { className: 'loupe', width: 180, height: 180 }), list = h('div'), info = h('div'), now = h('div', { role: 'status' });
   const nextBtn = btn('Next: ride', () => go(4), 'main');
   let cur = names.find((n) => !S.marks[n]) || null;
   const update = () => {
     S.frame = buildBikeFrame(S.marks, hw());
-    list.replaceChildren(h('ul', { className: 'status' }, defs.map(([k, label, hint, opt]) => h('li', { className: `${S.marks[k] ? 'ok' : ''} ${k === cur ? 'on' : ''}` }, h('button', { type: 'button', onclick: () => { cur = k; update(); redraw?.(S.marks[k]); } }, h('b', {}, label, opt ? h('span', { className: 'soft' }, ' (optional)') : ''), k === cur ? hint : '')))));
+    const chip = ([k, label]) => h('button', { type: 'button', className: `chip ${S.marks[k] ? 'ok' : ''}`, ariaPressed: k === cur, onclick: () => { cur = k; update(); redraw?.(S.marks[k]); } }, label);
+    const must = defs.filter((d) => !d[3]), extra = defs.filter((d) => d[3]), C = defs.find((d) => d[0] === cur);
+    now.replaceChildren(...(C ? [h('b', {}, C[1]), h('p', {}, C[2])] : [h('b', {}, 'All marked'), h('p', {}, 'Drag any dot to adjust it.')]));
+    list.replaceChildren(h('h2', {}, `Needed (${must.filter((d) => S.marks[d[0]]).length} of ${must.length})`), h('div', { className: 'chips' }, must.map(chip)), h('h2', {}, 'Recommended'), h('div', { className: 'chips' }, extra.map(chip)));
     const need = defs.filter((d) => !d[3] && !S.marks[d[0]]); nextBtn.disabled = need.length > 0;
     if (S.frame.ok) {
       const st = bikeSetup(S.frame.points, S.bike.seatAngle), f = (x) => `${Math.round(x)} mm`;
@@ -335,8 +413,8 @@ function markStep() {
       set: (k, p) => { S.marks[k] = p; S.raw = S.plan = null; }, select: (k, done) => { cur = done && k === cur ? names.find((n) => !S.marks[n]) || k : k; update(); },
       draw: () => {
         const m = S.marks;
-        if (m.wheelTop && m.wheelBottom && m.frontAxle) { vc.strokeStyle = '#f2b63299'; vc.lineWidth = 2 * U(); vc.beginPath(); vc.arc(m.frontAxle.x, m.frontAxle.y, dist(m.wheelTop, m.wheelBottom) / 2, 0, 7); vc.stroke(); }
-        for (const k of names) if (m[k]) dot(m[k], k === cur ? '#fff' : '#f2b632', k === cur ? 7 : 5);
+        if (m.wheelTop && m.wheelBottom && m.frontAxle) { vc.strokeStyle = '#ffc21a99'; vc.lineWidth = 2 * U(); vc.beginPath(); vc.arc(m.frontAxle.x, m.frontAxle.y, dist(m.wheelTop, m.wheelBottom) / 2, 0, 7); vc.stroke(); }
+        for (const k of names) if (m[k]) dot(m[k], k === cur ? '#fff' : '#ffc21a', k === cur ? 7 : 5);
       },
     });
   };
@@ -345,10 +423,11 @@ function markStep() {
   const again = Object.keys(S.marks).length > 0 && S.remeasure;
   return [
     h('h1', {}, 'Mark the bike'),
-    h('p', {}, again ? 'The picture is new. Marks were kept: drag the saddle and hand marks to their new places.' : 'Get off the bike so the saddle can be seen. Click each point in turn; drag to adjust, or use the arrow keys.'),
+    h('p', {}, again ? 'The picture is new. Marks were kept: drag the saddle and hand marks to their new places.' : 'Get off the bike so the saddle can be seen. Then click the point named below. Drag a dot to adjust it, or use the arrow keys.'),
+    h('div', { className: 'aimbox' }, loupe, now),
     h('div', { className: 'row' }, btn('Take a new picture', async () => { await S.source.next(); freeze(); start(); update(); }), S.source.demo ? btn('Place marks for me', () => { S.marks = S.source.marks(); if (!rollers()) for (const [k] of TRACKS) delete S.marks[k]; cur = null; update(); redraw(S.marks.saddleNose); }) : ''),
-    loupe, list, info,
-    h('div', { className: 'row' }, nextBtn, btn('Back', () => go(2))),
+    list, info,
+    actions(nextBtn, btn('Back', () => go(2))),
   ];
 }
 
@@ -373,20 +452,20 @@ function rideStep() {
     if (!tracker) return S.frame;
     const T = tracker.update(gray().img); return T && movedFrame(S.frame, { ...T, tx: T.tx / tk, ty: T.ty / tk });
   };
-  const idle = () => { let n = 0; loop(() => { const f = place(), d = detect(); show(); if (d) skeleton(d.j); if (f && d && n++ % 5 === 0) tell(d, f); if (tracker) msg.textContent = f ? 'Following the bike.' : 'Looking for the bike: check the follow points are not covered.'; }); };
+  const idle = () => { let n = 0; const legs = new LegTracker(S.bike.crankLength); loop((t) => { const f = place(), d = detect({ legs, t, f }); show(); if (d) skeleton(d.j, undefined, d.far); if (f && d && n++ % 5 === 0) tell(d, f); if (tracker) msg.textContent = f ? 'Following the bike.' : 'Looking for the bike: check the follow points are not covered.'; }); };
   async function run() {
     startB.disabled = true; if (!(await needEngine())) { startB.disabled = false; return; }
     if (S.source.live) for (let c = 5; c > 0; c--) { $('big').hidden = false; $('big').textContent = c; await new Promise((r) => setTimeout(r, S.source.demo ? 200 : 1000)); if (S.step !== 4) return; }
     $('big').hidden = true; msg.textContent = 'Measuring. Keep a steady, normal rhythm.';
-    const frames = [], snaps = []; let t0 = null, lost = 0, found = 0; arm(); S.source.begin();
+    const frames = [], snaps = [], legs = new LegTracker(S.bike.crankLength); let t0 = null, lost = 0, found = 0; arm(); S.source.begin();
     const limit = S.source.live ? S.seconds : Math.min(S.seconds, S.source.duration || S.seconds);
-    const finish = () => { S.source.end?.(); S.ride = { frames, snaps, lost, stickerRate: found / Math.max(1, frames.length) / STICKER_JOINTS.length }; analyse(msg, startB, idle); };
+    const finish = () => { S.source.end?.(); const swapped = settleLegs(frames, legs); S.ride = { frames, swapped, snaps, lost, stickerRate: found / Math.max(1, frames.length) / STICKER_JOINTS.length }; analyse(msg, startB, idle); };
     await loop((t) => {
-      t0 ??= t; const f = place(), d = detect(); show();
+      t0 ??= t; const f = place(), d = detect({ legs, t: t - t0, f }); show();
       if (!f) lost++;
       if (d && f) {
-        skeleton(d.j); found += d.found || 0;
-        const rec = { t: t - t0, j: Object.fromEntries(Object.entries(d.j).map(([k, p]) => [k, f.toBike(p)])), vis: d.vis };
+        skeleton(d.j, undefined, d.far); found += d.found || 0;
+        const rec = { t: t - t0, j: Object.fromEntries(Object.entries(d.j).map(([k, p]) => [k, f.toBike(p)])), vis: d.vis, swapped: d.swapped, hit: d.hit, seen: d.seen };
         frames.push(rec);
         if (frames.length % 6 === 0) tell(d, f);
         // Keep pictures for the joint check, spread over the whole ride.
@@ -405,10 +484,21 @@ function rideStep() {
   needEngine().then(() => S.step === 4 && !startB.disabled && idle());
   return [
     h('h1', {}, 'Ride'),
-    h('ol', {}, ['Warm up for 5 minutes, in the shoes and shorts you ride in.', 'Choose a gear you could hold for an hour, at 80–90 turns a minute.', 'Put your hands where they usually rest and look ahead.', 'Press Start, then ride until the bar is full.'].map((t) => h('li', {}, t))),
+    h('ol', { className: 'how' }, ['Warm up for 5 minutes, in the shoes and shorts you ride in.', 'Choose a gear you could hold for an hour, at 80–90 turns a minute.', 'Put your hands where they usually rest and look ahead.', 'Press Start, then ride until the bar is full.'].map((t) => h('li', {}, t))),
     ready ? '' : h('p', { className: 'note bad' }, 'The follow points cannot be tracked. Go back and pick spots with clear contrast.'),
-    field('Measure for', secs), h('div', { className: 'row' }, startB, btn('Back', () => go(3))), bar, msg, live,
+    field('Measure for', secs), live, bar, msg, actions(startB, btn('Back', () => go(3))),
   ];
+}
+/** Looks back over the whole ride to settle which leg is which. Returns how many pictures had them swapped. */
+function settleLegs(frames, legs) {
+  if (legs.frames.length !== frames.length) return 0; // the demo has only one leg to follow
+  let n = 0;
+  legs.resolve().forEach((r, i) => {
+    const f = frames[i], keep = r.swapped === f.swapped ? f.hit || [] : []; // stickers beat the model, if on the right leg
+    f.j = { ...f.j, ...Object.fromEntries(['knee', 'ankle', 'heel', 'toe'].filter((k) => !keep.includes(k)).map((k) => [k, r.j[k]])) };
+    f.vis = r.ok ? f.seen[r.swapped ? 1 : 0] : Math.min(f.vis, 0.4); f.legsLost = !r.ok; if (r.swapped) n++;
+  });
+  return n;
 }
 function analyse(msg, startB, idle) {
   const r = analyseRide(S.ride.frames, { crankLength: S.bike.crankLength });
@@ -437,8 +527,11 @@ let keyIndex = 0;
 function jointStep() {
   if (!S.keys.length) return [h('h1', {}, 'Check joints'), h('p', {}, 'No clear pictures were kept.'), btn('See results', () => { compute(); go(6); }, 'main')];
   keyIndex = Math.min(keyIndex, S.keys.length - 1);
-  const K = S.keys[keyIndex], loupe = h('canvas', { className: 'loupe', width: 180, height: 180 }), list = h('div'); let cur = 'hip', redraw;
-  const update = () => list.replaceChildren(h('ul', { className: 'status' }, Object.entries(JOINT_HELP).map(([k, [n, t]]) => h('li', { className: k === cur ? 'on' : '' }, h('button', { type: 'button', onclick: () => { cur = k; update(); redraw(K.pts[k]); } }, h('b', {}, n), k === cur ? t : '')))));
+  const K = S.keys[keyIndex], loupe = h('canvas', { className: 'loupe', width: 180, height: 180 }), list = h('div'), now = h('div', { role: 'status' }); let cur = 'hip', redraw;
+  const update = () => {
+    now.replaceChildren(h('b', {}, JOINT_HELP[cur][0]), h('p', {}, JOINT_HELP[cur][1]));
+    list.replaceChildren(h('div', { className: 'chips' }, Object.entries(JOINT_HELP).map(([k, [n]]) => h('button', { type: 'button', className: 'chip', ariaPressed: k === cur, onclick: () => { cur = k; update(); redraw(K.pts[k]); } }, n))));
+  };
   queueMicrotask(() => {
     redraw = pointEditor({ img: K.img, loupe, names: () => JOINTS, current: () => cur, get: (k) => K.pts[k], set: (k, p) => { K.pts[k] = p; K.touched = true; }, select: (k) => { cur = k; update(); }, draw: () => { skeleton(K.pts); dot(K.pts[cur], '#fff', 7); } });
     update();
@@ -448,16 +541,15 @@ function jointStep() {
   return [
     h('h1', {}, POS[K.want]),
     h('p', {}, 'The pose model is often 10° out. Drag each dot onto the real joint. These corrections apply to your whole ride, so they matter more than anything else here.'),
-    h('p', { className: 'soft' }, `Picture ${keyIndex + 1} of ${S.keys.length}`),
-    h('div', { className: 'row' }, S.keys.map((k, i) => btn(`${k.done ? '✓ ' : ''}${POS[k.want].replace('Pedal ', '')}`, () => { keyIndex = i; go(5); }, '', { ariaPressed: i === keyIndex }))),
-    loupe,
+    h('div', { className: 'tabs' }, h('span', {}, `Picture ${keyIndex + 1} of ${S.keys.length}`), S.keys.map((k, i) => h('button', { type: 'button', className: k.done ? 'done' : '', title: POS[k.want], ariaLabel: POS[k.want], ariaPressed: i === keyIndex, onclick: () => { keyIndex = i; go(5); } }, k.done ? '✓' : `${i + 1}`))),
+    h('div', { className: 'aimbox' }, loupe, now), list,
+    h('p', { className: 'links' }, h('button', { type: 'button', className: 'link', onclick: () => { compute(); go(6); } }, 'Skip checking')),
     S.source?.demo ? h('div', { className: 'row' }, btn('Snap to the demo rider’s joints', () => {
       let best = null; // the demo knows the truth: match it to this crank angle
       for (let t = 0; t < 60 / 82; t += 0.002) { const j = S.source.truth(t), b = v(j.heel.x + 0.72 * (j.toe.x - j.heel.x), j.heel.y + 0.72 * (j.toe.y - j.heel.y)); const a = Math.atan2(b.x - S.raw.circle.c.x, b.y - S.raw.circle.c.y) * 180 / Math.PI, d = Math.abs(angDiff(a, K.phase)); if (!best || d < best.d) best = { d, j }; }
       for (const k of JOINTS) K.pts[k] = K.f.toImage(best.j[k]); K.touched = true; redraw(K.pts[cur]);
     })) : '',
-    h('div', { className: 'row' }, btn(left > 1 || !K.done ? 'These are right' : 'See results', confirm, 'main'), btn('Skip checking', () => { compute(); go(6); }), btn('Ride again', () => go(4))),
-    list,
+    actions(btn(left > 1 || !K.done ? 'These are right' : 'See results', confirm, 'main'), btn('Ride again', () => go(4))),
   ];
 }
 const fixes = (keys) => correctionsFrom(S.raw.stroke, keys.map((k) => ({ phase: k.phase, pts: Object.fromEntries(JOINTS.map((n) => [n, k.f.toBike(k.pts[n])])) })));
@@ -507,14 +599,16 @@ function resultStep() {
     h('div', { className: 'row' },
       p.steps.length || !S.source ? btn('I made a change: measure again', () => again(), 'main') : btn('Measure again', () => again()),
       S.source?.demo && p.steps.length ? btn('Make these changes on the demo bike', () => { const c = p.change, tilt = p.steps.find((s) => s.part === 'saddle-tilt'); S.source.adjust({ ...c, saddleUp: Math.max(-10, Math.min(10, c.saddleUp)), saddleTilt: tilt ? tilt.delta : 0 }); again(); S.marks = S.source.marks(); if (!rollers()) for (const [k] of TRACKS) delete S.marks[k]; go(3); }) : '',
-      btn('Improve the joint check', () => go(5)), btn('Save as file', save), btn('Print', () => print())),
+      ),
+    h('p', { className: 'links' }, [['Improve the joint check', () => go(5)], ['Save as file', save], ['Print', () => print()]].map(([t, f]) => h('button', { type: 'button', className: 'link', onclick: f }, t))),
     h('h2', {}, 'Your angles'),
-    h('div', { className: 'scroll' }, h('table', { id: 'angles' }, h('thead', {}, h('tr', {}, ['Measurement', 'Now', 'Target', 'After changes', ''].map((t) => h('th', {}, t)))), h('tbody', {}, p.table.map((r) => h('tr', { 'data-key': r.key }, h('td', {}, r.label), h('td', { className: 'n' }, fmt(r.value, r.unit)), h('td', { className: 'n' }, `${r.range.map(Math.round).join(' to ')}${r.unit}`), h('td', { className: 'n' }, fmt(p.prediction[r.key], r.unit)), h('td', { className: `${r.status}-t` }, word[r.status])))))),
+    p.table.some((r) => r.status === 'off') ? h('p', {}, 'You do not need to fix each line on its own: the steps above already aim at all of them. Do step 1, measure again, and stop once nothing is out of range and you are comfortable.') : '',
+    h('div', { className: 'scroll' }, h('table', { id: 'angles' }, h('thead', {}, h('tr', {}, ['Measurement', 'Now', 'Target', 'After changes', 'What to do'].map((t) => h('th', {}, t)))), h('tbody', {}, p.table.map((r) => h('tr', { 'data-key': r.key }, h('td', {}, r.label), h('td', { className: 'n' }, fmt(r.value, r.unit)), h('td', { className: 'n' }, `${r.range.map(Math.round).join(' to ')}${r.unit}`), h('td', { className: 'n' }, fmt(p.prediction[r.key], r.unit)), h('td', { className: 'todo' }, h('b', { className: `${r.status}-t` }, word[r.status]), r.todo ? h('small', {}, r.todo) : '')))))),
     h('p', { className: 'soft' }, `Likely error of each angle: about ±${err}°. “Borderline” means the miss is too small to act on. “After changes” is an estimate for all steps together. Only the knee-at-the-bottom target rests on strong research; the others are common fitting practice.`),
     h('h2', {}, moved ? 'Position now and after the changes' : 'Your position'), compareFigure(),
     h('p', { className: 'legend' }, h('span', {}, h('i', { style: 'background:var(--soft)' }), 'Now'), moved ? h('span', {}, h('i', { style: 'background:var(--accent)' }), 'After') : ''),
     h('h2', {}, 'Measurement quality'),
-    h('p', {}, `${Math.round(q.strokes)} pedal strokes at ${Math.round(q.cadence)} turns a minute, from ${q.frames} pictures. The foot circle measured ${Math.round(q.circleRadius)} mm for a ${S.bike.crankLength} mm crank.`),
+    h('p', {}, `${Math.round(q.strokes)} pedal strokes at ${Math.round(q.cadence)} turns a minute, from ${q.frames} pictures. The foot circle measured ${Math.round(q.circleRadius)} mm for a ${S.bike.crankLength} mm crank.${S.ride.swapped ? ` In ${S.ride.swapped} pictures the model mixed up the two legs, and this was put right.` : ''}`),
     q.warnings.map((w) => h('p', { className: 'note bad' }, w)),
     S.ride.lost > 0.1 * q.frames ? h('p', { className: 'note bad' }, 'The bike was lost from view for part of the ride. Use bolder follow points.') : '',
     odd.length ? h('p', { className: 'note bad' }, `Some body lengths look wrong for your height (${odd.map((o) => names[o.segment]).join(', ')}). Recheck the joints, the wheel size and your height.`) : '',
@@ -528,6 +622,7 @@ function save() {
   const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })), download: `bike-fit-${data.at.slice(0, 10)}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 const p2 = (steps) => steps.map(({ part, title, why, detail, first }) => ({ part, title, why, detail, first }));
+new EventSource('/api/open'); // tells the server that this window is open
 addEventListener('beforeunload', () => { S.source?.stop(); });
 if (new URLSearchParams(location.search).has('test')) window.__app = { S, go, applySim };
 render();

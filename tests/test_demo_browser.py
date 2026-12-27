@@ -1,5 +1,6 @@
 """Drives the whole demo in a real browser. Skipped when Chrome is not available."""
 import asyncio
+import os
 import threading
 
 import pytest
@@ -38,7 +39,7 @@ def url(tmp_path):
 def test_demo_from_bad_fit_to_good(url, rollers):
     with pw.sync_playwright() as p:
         try:
-            browser = p.chromium.launch(channel="chrome")
+            browser = p.webkit.launch() if os.environ.get("BIKEFITTER_TEST_BROWSER") == "webkit" else p.chromium.launch(channel="chrome")
         except pw.Error as e:
             pytest.skip(f"Chrome not available: {e}")
         page, errors = browser.new_page(viewport={"width": 1440, "height": 900}), []
@@ -69,4 +70,30 @@ def test_demo_from_bad_fit_to_good(url, rollers):
         assert any("nose down" in t for t in titles[0])
         assert titles[-1] == [], titles
         assert errors == []
+        browser.close()
+
+
+def test_camera_step_asks_one_thing_at_a_time(url):
+    with pw.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel="chrome", args=["--use-fake-device-for-media-stream=device-count=2", "--use-fake-ui-for-media-stream"])
+        except pw.Error as e:
+            pytest.skip(f"Chrome not available: {e}")
+        page = browser.new_page()
+        page.goto(url)
+        page.click("#steps button:has-text('Camera')")
+        assert page.locator(".card").count() == 3
+        assert page.locator("#panel select").count() == 0
+        page.click("text=Use a phone")
+        page.wait_for_selector("text=not on a network")  # this test server has no phone address
+        assert page.locator(".card").count() == 0
+        page.click("text=Choose something else")
+        # Mark on the demo, look at the other cameras, then keep the demo: marks stay.
+        page.click("text=Use the demo rider")
+        page.click("text=Next: mark the bike")
+        page.click("text=Place marks for me")
+        page.click("#steps button:has-text('Camera')")
+        page.click("button:text-is('Change')")
+        page.click("text=Keep using")
+        assert page.evaluate("Object.keys(__app.S.marks).length") == 10
         browser.close()

@@ -5,6 +5,8 @@ import { analyseRide, strokeMetrics, correctionAt, correctionsFrom, strokeAt, JO
 import { buildPlan, predictStroke, outside, chooseStem, stemPosition, assess } from '../../bikefitter/web/js/advisor.js';
 import { buildBikeFrame, bikeSetup, wheelYaw, movedFrame } from '../../bikefitter/web/js/bikeframe.js';
 import { targetsFor, STYLES, METRICS } from '../../bikefitter/web/js/targets.js';
+import { LegTracker, swapLegs } from '../../bikefitter/web/js/legs.js';
+import { whatToDo } from '../../bikefitter/web/js/advisor.js';
 import { simulateRide, pose, adjustBike, DEMO_BIKE, DEMO_BODY, rng } from '../../bikefitter/web/js/simrider.js';
 
 const near = (a, b, tol, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg} ${a} vs ${b} (±${tol})`);
@@ -168,4 +170,36 @@ test('misplaced feet cannot trigger saddle advice when joints are unchecked', ()
   const analysis = ride(DEMO_BIKE, { bias: { heel: v(-60, 0), toe: v(-60, 0) } }), targets = targetsFor({ style: 'endurance' });
   assert.ok(analysis.metrics.kneeForward > targets.kneeForward[1] + 20);
   assert.deepEqual(buildPlan({ analysis, targets, setup: {}, hw: HW, method: 'raw' }).steps, []);
+});
+
+test('swapped legs are put back, and lost ones are dropped', () => {
+  const bike = DEMO_BIKE, r = rng(4), wrong = (a, b) => dist(a.ankle, b.ankle) > 60 || dist(a.knee, b.knee) > 60;
+  for (const fps of [10, 28]) {
+    const legs = new LegTracker(bike.crankLength), truthAt = [], lost = []; let live = 0;
+    for (let i = 0; i < 300; i++) {
+      const t = i / fps + r() * 0.004, near = pose(bike, DEMO_BODY, (t * 492) % 360), far = pose(bike, DEMO_BODY, (t * 492 + 180) % 360);
+      let a = near, b = far; const x = i % 25;
+      if (x >= 5 && x < 11) { a = swapLegs(near, far); b = swapLegs(far, near); } // 6 pictures in a row
+      else if (x === 15) { a = { ...near, knee: far.knee }; b = { ...far, knee: near.knee }; } // the knee only
+      else if (x === 20) { a = { ...near, heel: v(-60, 20), toe: v(20, 10) }; b = a; lost.push(i); }
+      truthAt.push(near); const o = legs.add(t, a, b);
+      if (i > 50 && x !== 15 && x !== 20 && wrong(o.swapped ? swapLegs(a, b) : a, near)) live++;
+    }
+    const out = legs.resolve();
+    assert.equal(out.filter((o, i) => o.ok && wrong(o.j, truthAt[i])).length, 0, `${fps} a second`);
+    assert.ok(lost.every((i) => !out[i].ok)); assert.ok(out.filter((o) => o.ok).length >= 280);
+    assert.ok(live <= 6, `live mistakes ${live}`);
+  }
+});
+test('every line that is out of range says what to do', () => {
+  for (const change of [{}, { saddleUp: 45 }, { saddleUp: -40, barForward: 50 }, { barUp: -70 }]) {
+    const bike = adjustBike(DEMO_BIKE, change), analysis = ride(bike, { noise: 0 });
+    const plan = buildPlan({ analysis, targets: targetsFor({ style: 'endurance', flexibility: 'average' }), setup: {}, hw: HW });
+    for (const r of plan.table) if (r.status === 'off') { assert.match(r.todo, /^(Step|No step|The steps)/); assert.doesNotMatch(r.todo, /NaN|undefined/); }
+  }
+  const row = { key: 'kneeBdc', unit: '°', range: [33, 43], status: 'off', off: 8 }, step = { priority: 1 };
+  const ask = (single, after) => whatToDo(row, { steps: [step], single: [{ kneeBdc: single }], after, limit: 2 });
+  assert.equal(ask(40, 40), 'Step 1 should fix this.');
+  assert.match(ask(48, 48), /closer, to about 48°.*raise the saddle/);
+  assert.match(ask(51, 51), /^No step here fixes this\. Raise the saddle/);
 });

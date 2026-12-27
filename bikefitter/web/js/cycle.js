@@ -57,11 +57,16 @@ export function correctionsFrom(stroke, pics) {
   return out;
 }
 
+/** Share of pictures where neither leg could be followed (see legs.js). */
+export const lostLegs = (frames) => frames.filter((f) => f.legsLost).length / Math.max(1, frames.length);
+
 /** frames: [{t (s), j:{joint:{x,y}}, vis}] */
 export function analyseRide(frames, { crankLength = 170, corrections = [] } = {}) {
   const good = frames.filter((f) => f.vis >= 0.5 && JOINTS.every((k) => f.j[k] && Number.isFinite(f.j[k].x)));
   const quality = { frames: frames.length, usable: frames.length ? good.length / frames.length : 0, warnings: [] };
   const fail = (msg) => ({ ok: false, error: msg, quality });
+  // Usable synthetic rides lost at most 11% of pictures in tests; a ride that lost half gave angles 20-50 degrees out.
+  if (frames.length >= 60 && lostLegs(frames) > 0.3) return fail('The legs were lost in too many pictures. Add light, wear clothes that stand out from the background, or use stickers.');
   if (good.length < 60) return fail('Too few clear frames. Check that the whole rider is visible and well lit.');
   const circle = fitCircle(good.map((f) => ballOfFoot(f.j)));
   if (!circle || circle.r < 0.4 * crankLength || circle.r > 1.8 * crankLength) {

@@ -13,6 +13,7 @@ async function poll() {
     try {
       const r = await fetch(url);
       if (r.status === 404) { say('This link has expired. Scan the new code on the computer.'); $('go').hidden = true; return; }
+      if (r.status === 409) { polling = false; say('This page was opened again somewhere else. Use the newer one, or tap Reconnect.'); return; }
       for (const m of await r.json()) {
         if (m.answer) { await pc.setRemoteDescription(m.answer); for (const c of pending.splice(0)) await pc.addIceCandidate(c).catch(() => {}); }
         else if (m.ice) { if (pc?.remoteDescription) await pc.addIceCandidate(m.ice).catch(() => {}); else pending.push(m.ice); }

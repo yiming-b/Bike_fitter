@@ -4,7 +4,7 @@ import ssl
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from bikefitter import assets, certs, server
+from bikefitter import assets, certs, desktop, server
 
 
 def run(coro):
@@ -35,6 +35,21 @@ def test_messages_pass_between_phone_and_computer(tmp_path):
         # A new session closes the old link.
         await a.post("/api/phone-session")
         assert (await b.get(f"/signal/{t}/phone")).status == 404
+        await a.close(); await b.close()
+    run(go())
+
+
+def test_a_reloaded_phone_page_gets_the_answer(tmp_path):
+    async def go():
+        a, b = await clients(tmp_path)
+        t = (await (await a.post("/api/phone-session")).json())["token"]
+        old = asyncio.create_task(b.get(f"/signal/{t}/phone"))
+        await asyncio.sleep(0.05)
+        new = asyncio.create_task(b.get(f"/signal/{t}/phone"))
+        await asyncio.sleep(0.05)
+        await a.post(f"/signal/{t}/desk", json={"answer": 1})
+        assert await (await new).json() == [{"answer": 1}]
+        assert (await old).status == 409
         await a.close(); await b.close()
     run(go())
 
@@ -94,3 +109,31 @@ def test_only_addresses_a_phone_can_reach_are_offered():
                 ("VirtualBox Host-Only Ethernet Adapter", 6, False, ["192.168.56.1"]), ("Realtek PCIe GbE Ethernet", 6, True, ["10.0.0.4"]), ("Intel(R) Wi-Fi 7 BE200 Wi-Fi", 71, True, ["192.168.1.9"]),
                 ("Microsoft Wi-Fi Direct Virtual Adapter #2", 71, False, ["192.168.137.1"])]
     assert certs.reachable(adapters) == ["192.168.1.9", "192.168.137.1", "10.0.0.4"]
+
+
+def test_mac_addresses_leave_out_vpn_and_inactive_adapters():
+    ports = "Hardware Port: Ethernet\nDevice: en5\nEthernet Address: 0:0\n\nHardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 0:0\n\nHardware Port: Thunderbolt 1\nDevice: en1\n"
+    ifconfig = ("lo0: flags=8049<UP>\n\tinet 127.0.0.1 netmask 0xff000000\n"
+                "en5: flags=8863<UP>\n\tinet 10.0.0.4 netmask 0xffffff00\n\tstatus: active\n"
+                "en1: flags=8963<UP>\n\tstatus: inactive\n"
+                "en0: flags=8863<UP>\n\tinet6 fe80::1%en0 prefixlen 64\n\tinet 192.168.1.9 netmask 0xffffff00\n\tstatus: active\n"
+                "utun4: flags=8051<UP>\n\tinet 172.20.1.2 --> 172.20.1.2\n")
+    assert certs.reachable(certs.mac_adapters(ports, ifconfig)) == ["192.168.1.9", "10.0.0.4"]
+
+
+def test_app_notices_when_its_last_window_closes(tmp_path):
+    async def go():
+        a, b = await clients(tmp_path)
+        pages = a.server.app[server.PAGES]
+        ends = asyncio.create_task(desktop.last_window_closed(pages, 5, 1))
+        for _ in range(2):  # the second time is a reload
+            window = await a.get("/api/open")
+            await asyncio.sleep(1.5)
+            assert pages.open == 1 and not ends.done()
+            window.close()
+        await asyncio.wait_for(ends, 6)
+        assert pages.open == 0
+        await a.get("/api/open")
+        await asyncio.wait_for(a.close(), 5)  # an open window must not hold up quitting
+        await b.close()
+    run(go())

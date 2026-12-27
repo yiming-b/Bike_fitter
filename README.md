@@ -14,9 +14,17 @@ It is free, open source, and private: video never leaves your computer.
 
 ## Start
 
-**Windows:** run `BikeFitter-<version>.msi`, then open Bike Fitter from the Start menu.
+Download the file for your computer from [Releases](https://github.com/yiming-b/Bike_fitter/releases).
+
+**Windows:** run `BikeFitter-<version>.msi`. Bike Fitter opens when it is done; later, open it
+from the Start menu. To update, just run the newer file: it closes and replaces the old version.
 Nothing else is needed, and it works offline. The installer is not signed, so
 Windows may warn about an unknown publisher.
+
+**Mac (macOS 12 or newer):** open the `.dmg` for your chip (`apple-silicon` for M1 and newer, otherwise
+`intel`) and drag Bike Fitter to Applications. It is not signed by Apple, so the first start is blocked:
+open **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**.
+Install Google Chrome or Edge first; Bike Fitter then gets its own window. To update, close it and drag the new version over the old one.
 
 **Any system, from source:** you need Python 3.10 or newer and Chrome or Edge.
 
@@ -60,6 +68,8 @@ npm test
 ```
 
 To build the Windows installer: `pip install ".[msi]"`, then `python packaging/build_msi.py`.
+For the Mac app, on a Mac: `pip install ".[mac]"`, then `python packaging/build_mac.py`.
+GitHub builds and tries out both; pushing a tag such as `v0.5.0` publishes them.
 
 `npm test` needs Node 22 or newer. The browser test uses installed Chrome.
 

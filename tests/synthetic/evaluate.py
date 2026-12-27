@@ -34,11 +34,11 @@ def main(url, folder, look, model="heavy"):
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(url + "/?test")
         pg.evaluate("m => { __app.S.model = m }", model)
-        pg.click("text=3. Camera")
+        pg.click("#steps button:has-text('Camera')")
         pg.set_input_files("input[type=file]", str(Path(folder) / f"ride{look}.webm"))
         pg.wait_for_selector(f"text=Using: ride{look}.webm")
         pg.wait_for_timeout(5000)
-        checks = [e.inner_text().replace("\n", ": ") for e in pg.query_selector_all("ul.status li")]
+        checks = [e.inner_text().replace("\n", ": ") for e in pg.query_selector_all(".verdict, ul.status li, .fine")]
         pg.click("text=Next: mark the bike")
         box = pg.locator("#view").bounding_box()
         for q in truth["marks"].values():
@@ -72,10 +72,11 @@ def main(url, folder, look, model="heavy"):
         for k in KEYS:
             print(f"{k:12}{true[k]:8.1f}{raw[k]:8.1f}{raw[k] - true[k]:+8.1f}{fixed[k]:9.1f}{fixed[k] - true[k]:+8.1f}")
         print("model joint miss, px:", {j: round(sum(o[j] for o in off) / len(off)) for j in off[0]})
-        print("warnings:", q["warnings"], "| checks:", [c for c in checks if "Rider" in c])
+        print("warnings:", q["warnings"], "| checks:", checks)
         print("advice:", steps, "errors:", errors)
         b.close()
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     main(*sys.argv[1:])
