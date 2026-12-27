@@ -35,6 +35,14 @@ def url(tmp_path):
     t.join(10)
 
 
+# Every computer, however slow, sees the demo at 30 pictures a second. The demo rider's knee is only 1.2 degrees
+# past the limit for advice, and with few pictures the measured angle scatters by almost as much.
+STEADY_CLOCK = """() => {
+  const s = window.__app.S.source; let t = s.t;
+  s.next = async () => { await new Promise((r) => setTimeout(r)); t += 1 / 30; s.draw(t); return t; };
+}"""
+
+
 @pytest.mark.parametrize("rollers", [False, True])
 def test_demo_from_bad_fit_to_good(url, rollers):
     with pw.sync_playwright() as p:
@@ -51,18 +59,13 @@ def test_demo_from_bad_fit_to_good(url, rollers):
             page.check("text=Put the demo bike on rollers")
         page.click("text=Next: mark the bike")
         page.click("text=Place marks for me")
+        page.evaluate(STEADY_CLOCK)
         titles = []
         for _ in range(4):
             page.click("text=Next: ride")
-            for seconds in (10, 40):  # a very slow test machine draws too few pictures in 10 s, and the app then rightly refuses
-                page.evaluate("(s) => { window.__app.S.seconds = s }", seconds)
-                page.click("button:text-is('Start')")
-                page.wait_for_selector("text=Measuring. Keep a steady")
-                page.wait_for_selector("text=/Picture 1 of 5|Too few clear frames/", timeout=80000)
-                if page.locator("text=Picture 1 of 5").count():
-                    break
-            else:
-                pytest.fail("the ride was refused twice")
+            page.evaluate("window.__app.S.seconds = 15")
+            page.click("button:text-is('Start')")
+            page.wait_for_selector("text=Picture 1 of 5", timeout=90000)
             assert page.evaluate("window.__app.S.ride.lost / window.__app.S.ride.frames.length") < 0.05
             for _ in range(5):
                 page.click("text=Snap to the demo")
