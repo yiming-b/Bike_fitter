@@ -17,8 +17,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: "3.13" }
       - run: pip install -e ".[dev,mac]"
       - run: python -m pytest
@@ -34,15 +34,15 @@ jobs:
           # Chrome was never opened on this machine, so macOS would wait for a click before opening it.
           xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" || true
           python packaging/check_app.py "/Applications/Bike Fitter.app"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: "${{ matrix.os }}", path: "dist/*.dmg\ncheck-*.png" }
+        with: { name: "${{ matrix.os }}", path: "dist/*.dmg\ncheck-*.png", if-no-files-found: ignore }
   windows:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: "3.13" }
       - run: pip install -e ".[dev,msi]"
       - run: python packaging/build_msi.py
@@ -54,18 +54,26 @@ jobs:
           if ($p.ExitCode) { Get-Content install.log -Tail 60; exit $p.ExitCode }
           python packaging/check_app.py "$env:LOCALAPPDATA\Programs\Bike Fitter\BikeFitter.exe"
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: windows, path: "dist/*.msi\ncheck-*.png" }
+        with: { name: windows, path: "dist/*.msi\ncheck-*.png", if-no-files-found: ignore }
+  files:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: built, merge-multiple: true }
+      - name: All three installers are there
+        run: ls -l built/dist && ls built/dist/*.msi built/dist/*-apple-silicon.dmg built/dist/*-intel.dmg
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [mac, windows]
+    needs: files
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { path: built, merge-multiple: true }
       - run: gh release create "$GITHUB_REF_NAME" built/dist/* --title "Bike Fitter ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md
         env: { GH_TOKEN: "${{ github.token }}" }
